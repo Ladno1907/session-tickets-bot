@@ -358,7 +358,7 @@ export class AdminTickTicketsScreen implements BaseScreen {
     return null;
   }
 
-  private getStatusEmoji(status?: TicketStatus): string {
+  private getStatusEmoji(status?: TicketStatus | null): string {
     switch (status) {
       case TicketStatus.APPROVED: return '🟢';
       case TicketStatus.ON_REWORK: return '🔴';

@@ -9,14 +9,14 @@ export interface TicketWithSubjectView {
   subjectName: string;
   ticketNumber: number;
   question: string;
-  studentId?: number;
+  studentId?: number | null;
   studentName?: string | null;
-  editorId?: number;
-  studentComment?: string;
-  editorComment?: string;
-  status?: TicketStatus;
-  fileVersion?: number;
-  fileExtension?: string;
+  editorId?: number | null;
+  studentComment?: string | null;
+  editorComment?: string | null;
+  status?: TicketStatus | null;
+  fileVersion?: number | null;
+  fileExtension?: string | null;
 }
 
 /**

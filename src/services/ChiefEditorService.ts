@@ -678,7 +678,7 @@ export class ChiefEditorService {
 
         const oldTicket = oldTicketsMap.get(row.ticketNumber);
 
-        let nextStatus: TicketStatus | undefined = oldTicket?.status;
+        let nextStatus: TicketStatus | null | undefined = oldTicket?.status;
         if (!nextStatus && studentId) {
           nextStatus = TicketStatus.IN_PROGRESS;
         }
@@ -1246,7 +1246,7 @@ export class ChiefEditorService {
     ticketNumber: number;
     question: string;
     studentName: string | null;
-    status?: TicketStatus;
+    status?: TicketStatus | null;
   }[]> {
     this.assertAdmin(chiefEditorTelegramId);
 
