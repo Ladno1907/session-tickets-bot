@@ -58,14 +58,14 @@ export interface TicketsTable {
   subjectId: number;
   ticketNumber: number;
   question: string;
-  studentId?: number;
-  editorId?: number;
-  studentComment?: string;
-  editorComment?: string;
+  studentId?: number | null;
+  editorId?: number | null;
+  studentComment?: string | null;
+  editorComment?: string | null;
   updatedAt: string;
-  status?: TicketStatus;
-  fileVersion?: number;
-  fileExtension?: string;
+  status?: TicketStatus | null;
+  fileVersion?: number | null;
+  fileExtension?: string | null;
 }
 
 export interface ProcessConfigTable {

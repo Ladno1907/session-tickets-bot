@@ -685,9 +685,9 @@ export class ChiefEditorService {
 
         const patch = {
           question: row.question,
-          studentId: studentId ?? undefined,
-          editorId: editorId ?? undefined,
-          status: nextStatus,
+          studentId: studentId ?? null,
+          editorId: editorId ?? null,
+          status: nextStatus ?? null,
           updatedAt: new Date().toISOString(),
         };
 
@@ -704,8 +704,8 @@ export class ChiefEditorService {
       for (const oldTicket of existingTickets) {
         if (!processedNumbers.has(oldTicket.ticketNumber)) {
           await txTicketRepo.update(oldTicket.ticketId, {
-            studentId: undefined,
-            editorId: undefined,
+            studentId: null,
+            editorId: null,
             updatedAt: new Date().toISOString(),
           });
         }
@@ -1161,7 +1161,7 @@ export class ChiefEditorService {
             editorsToActivate.add(`${receiverEditorId}:${sub.subjectId}`);
           } else {
             await txTicketRepo.update(t.ticketId, {
-              studentId: undefined,
+              studentId: null,
               updatedAt: new Date().toISOString(),
             });
           }
@@ -1306,7 +1306,7 @@ export class ChiefEditorService {
 
       if (newStudentId === null) {
         await txTicketRepo.update(ticketId, {
-          studentId: undefined,
+          studentId: null,
           updatedAt: new Date().toISOString(),
         });
         return;
@@ -1352,7 +1352,7 @@ export class ChiefEditorService {
 
       if (newEditorId === null) {
         await txTicketRepo.update(ticketId, {
-          editorId: undefined,
+          editorId: null,
           updatedAt: new Date().toISOString(),
         });
         return;
