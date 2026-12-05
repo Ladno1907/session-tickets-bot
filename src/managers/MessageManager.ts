@@ -37,7 +37,11 @@ export class MessageManager {
     const nowIsoString = new Date().toISOString();
     let existingState = await this.userMainMenuStateRepository.findByUserId(telegramId);
 
-    if (documentPath) {
+    const isCurrentMessageDocument = Boolean(
+      ctx.callbackQuery?.message && 'document' in ctx.callbackQuery.message
+    );
+
+    if (documentPath || isCurrentMessageDocument) {
       forceNew = true;
     }
 

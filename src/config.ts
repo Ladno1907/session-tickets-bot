@@ -62,8 +62,12 @@ export const config = {
   /** Интервал фоновой проверки дедлайнов этапов (1 минута). */
   checkInterval: 60 * 1000,
 
-  /** За сколько часов до промежуточного дедлайна отправлять напоминание (по умолчанию 6 часов). */
-  checkpointReminderHours: Number(process.env.CHECKPOINT_REMINDER_HOURS || 36),
+  /** Пороги напоминаний до промежуточного дедлайна в часах (по умолчанию за 36 и за 6 часов). */
+  checkpointReminderHoursList: (process.env.CHECKPOINT_REMINDER_HOURS || '36,6')
+    .split(',')
+    .map((h) => Number(h.trim()))
+    .filter((h) => !isNaN(h) && h > 0)
+    .sort((a, b) => b - a),
 
   /** Список Telegram ID главных редакторов (администраторов). */
   chiefEditorIds: required('CHIEF_EDITOR_IDS')

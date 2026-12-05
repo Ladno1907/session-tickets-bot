@@ -11,3 +11,6 @@ tsconfig.tsbuildinfo
 
 repomix-output.md
 repomix-output.xml
+
+data*/
+*.db

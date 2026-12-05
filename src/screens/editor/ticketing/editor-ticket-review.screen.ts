@@ -1,4 +1,4 @@
-import { InlineKeyboard } from 'grammy';
+import { InlineKeyboard, InputFile } from 'grammy';
 import { existsSync } from 'node:fs';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
@@ -167,12 +167,33 @@ export class EditorTicketReviewScreen implements BaseScreen {
       try {
         const ticketView = await editorService.sendTicketForRework(ctx.from!.id, ticketId, comment);
         if (ticketView.studentId) {
-          await ctx.api.sendMessage(
-            ticketView.studentId,
+          const msgText =
             `🔄 Ваш билет *№${ticketView.ticketNumber}* по предмету *${escapeMarkdown(ticketView.subjectName)}* отправлен на доработку.\n\n` +
-            `💬 *Комментарий редактора:* ${escapeMarkdown(comment)}`,
-            { parse_mode: 'Markdown' }
-          ).catch(() => {});
+            `💬 *Комментарий редактора:* ${escapeMarkdown(comment)}`;
+
+          const filePath =
+            ticketView.fileVersion && ticketView.fileExtension
+              ? ticketFileStorage.getFilePath(
+                  ticketView.subjectName,
+                  ticketView.ticketNumber,
+                  ticketView.fileVersion,
+                  ticketView.fileExtension
+                )
+              : undefined;
+
+          if (filePath && existsSync(filePath)) {
+            if (msgText.length <= 1024) {
+              await ctx.api.sendDocument(ticketView.studentId, new InputFile(filePath), {
+                caption: msgText,
+                parse_mode: 'Markdown',
+              }).catch(() => {});
+            } else {
+              await ctx.api.sendDocument(ticketView.studentId, new InputFile(filePath)).catch(() => {});
+              await ctx.api.sendMessage(ticketView.studentId, msgText, { parse_mode: 'Markdown' }).catch(() => {});
+            }
+          } else {
+            await ctx.api.sendMessage(ticketView.studentId, msgText, { parse_mode: 'Markdown' }).catch(() => {});
+          }
         }
         delete ctx.session.meta.reviewTicketId;
         delete ctx.session.meta.edActionMode;

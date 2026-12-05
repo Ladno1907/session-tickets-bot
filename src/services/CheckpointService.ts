@@ -157,7 +157,7 @@ export class CheckpointService {
 
   /**
    * Проверяет все промежуточные чекпоинты:
-   * 1) Если включено `autoRemind` и до дедлайна осталось <= `checkpointReminderHours` —
+   * 1) Если включено `autoRemind` и до дедлайна осталось <= `checkpointReminderHoursList` —
    *    рассылает предупреждение должникам.
    * 2) Если включено `autoPenalize` и дедлайн наступил — начисляет `+1` к `missed_deadlines`
    *    должникам и рассылает уведомления.
@@ -170,7 +170,6 @@ export class CheckpointService {
     if (timeline.length === 0) return;
 
     const now = new Date();
-    const reminderWindowMs = config.checkpointReminderHours * 60 * 60 * 1000;
 
     for (const point of timeline) {
       const timeLeftMs = point.deadlineAt.getTime() - now.getTime();
@@ -224,25 +223,48 @@ export class CheckpointService {
           await bot.api.sendMessage(adminId, adminReport, { parse_mode: 'Markdown' }).catch(() => {});
           await new Promise((r) => setTimeout(r, config.delayMs));
         }
-      } else if (settings.autoRemind && timeLeftMs > 0 && timeLeftMs <= reminderWindowMs && !point.remindedAt) {
-        const debtors = await this.getDebtorsForStep(point.index, point.totalPoints);
-        await this.checkpointRepo.update(point.checkpointId, {
-          remindedAt: now.toISOString(),
-        });
+      } else if (settings.autoRemind && timeLeftMs > 0) {
+        const sentHours = new Set(
+          (point.remindedAt || '')
+            .split(',')
+            .map((s) => Number(s.trim()))
+            .filter((n) => !isNaN(n) && n > 0)
+        );
 
-        for (const d of debtors) {
-          const details = d.subjects
-            .map((s) => `• *${escapeMarkdown(s.subjectName)}*: сдано *${s.submitted}*, нужно к дедлайну — *${s.required}*`)
-            .join('\n');
+        const passedThresholds = config.checkpointReminderHoursList.filter(
+          (h) => timeLeftMs <= h * 60 * 60 * 1000
+        );
 
-          const msg =
-            `⏰ *Напоминание о дедлайне №${point.index} (${dateStr} МСК)!*\n\n` +
-            `До окончания промежуточного срока осталось меньше *${config.checkpointReminderHours} ч.* У вас ещё не закрыта норма по следующим предметам:\n` +
-            `${details}\n\n` +
-            `📤 Загрузите решения в меню /user, чтобы не получить пропуск дедлайна.`;
+        const triggeredHour = passedThresholds.at(-1);
 
-          await bot.api.sendMessage(d.telegramId, msg, { parse_mode: 'Markdown' }).catch(() => {});
-          await new Promise((r) => setTimeout(r, config.delayMs));
+        if (triggeredHour !== undefined && !sentHours.has(triggeredHour)) {
+          passedThresholds.forEach((h) => sentHours.add(h));
+
+          await this.checkpointRepo.update(point.checkpointId, {
+            remindedAt: Array.from(sentHours).join(','),
+          });
+
+          const debtors = await this.getDebtorsForStep(point.index, point.totalPoints);
+          const isUrgent = triggeredHour <= 6;
+
+          for (const d of debtors) {
+            const details = d.subjects
+              .map((s) => `• *${escapeMarkdown(s.subjectName)}*: сдано *${s.submitted}*, нужно к дедлайну — *${s.required}*`)
+              .join('\n');
+
+            const header = isUrgent
+              ? `🔥 *СРОЧНО! До дедлайна №${point.index} (${dateStr} МСК) осталось меньше ${triggeredHour} ч.!*\n\n`
+              : `⏰ *Напоминание о дедлайне №${point.index} (${dateStr} МСК)!*\n\n`;
+
+            const msg =
+              header +
+              `У вас ещё не закрыта норма по следующим предметам:\n` +
+              `${details}\n\n` +
+              `📤 Загрузите решения в меню /user, чтобы не получить пропуск дедлайна.`;
+
+            await bot.api.sendMessage(d.telegramId, msg, { parse_mode: 'Markdown' }).catch(() => {});
+            await new Promise((r) => setTimeout(r, config.delayMs));
+          }
         }
       }
     }
