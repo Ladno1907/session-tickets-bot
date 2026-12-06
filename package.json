@@ -1,6 +1,6 @@
 {
   "name": "session-tickets-bot",
-  "version": "3.4.0",
+  "version": "3.4.1",
   "description": "",
   "license": "ISC",
   "author": "Ladno",
@@ -13,7 +13,8 @@
     "db:seed": "tsx --env-file=.env -e \"import('./src/database/seed.js').then(m => m.seedFakeData(25).then(() => process.exit(0)))\"",
     "db:inspect": "tsx --env-file=.env -e \"import('./src/database/inspect.js').then(m => m.inspectDatabase().then(() => process.exit(0)))\"",
     "test:convert": "tsx -e \"import('./src/services/DocumentConverterService.js').then(async ({ documentConverterService }) => { const [file, num = '1', q = 'Тестовый вопрос'] = process.argv.slice(1); const out = await documentConverterService.convertToDraftMarkdown({ subjectId: 999, ticketNumber: Number(num), question: q, sourceFilePath: file, sourceExtension: '.' + file.split('.').pop() }); console.log('Готово:', out); })\"",
-    "convert:preview": "tsx src/scripts/convertAllPreview.ts"
+    "convert:preview": "tsx src/scripts/convertAllPreview.ts",
+    "build:preview": "tsx src/scripts/buildPreview.ts"
   },
   "dependencies": {
     "@grammyjs/files": "^1.2.0",

@@ -1,0 +1,54 @@
+import { readdir, readFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { documentBuilderService } from '../services/DocumentBuilderService.js';
+
+async function main(): Promise<void> {
+  const subjectId = process.argv[2] ? Number(process.argv[2]) : 991;
+  const draftsDir = join(process.cwd(), 'data', 'compiled', String(subjectId), 'drafts');
+
+  if (!existsSync(draftsDir)) {
+    console.error(`❌ Папка ${draftsDir} не найдена. Сначала прогоните convert:preview.`);
+    process.exit(1);
+  }
+
+  const files = (await readdir(draftsDir))
+    .filter((f) => /^ticket_\d+\.md$/i.test(f))
+    .sort((a, b) => a.localeCompare(b, 'ru', { numeric: true }));
+
+  if (files.length === 0) {
+    console.error(`❌ В папке ${draftsDir} нет ни одного файла ticket_*.md`);
+    process.exit(1);
+  }
+
+  const tickets: { ticketNumber: number; question: string }[] = [];
+
+  for (const file of files) {
+    const num = Number(file.match(/(\d+)/)![1]);
+    const raw = await readFile(join(draftsDir, file), 'utf-8');
+    const firstLine = raw.split('\n')[0] || '';
+    const question = firstLine.replace(/^#\s*Билет\s*№?\d+\.\s*/i, '').trim() || `Вопрос ${num}`;
+    tickets.push({ ticketNumber: num, question });
+  }
+
+  console.log(`🚀 Сборка конспекта и шпор из ${tickets.length} билетов (папка ${subjectId})...`);
+
+  const out = await documentBuilderService.buildAllSubjectOutputs({
+    subjectId,
+    subjectName: subjectId === 991 ? 'Тестовый конспект (DOCX)' : 'Тестовый конспект (PDF)',
+    tickets,
+  });
+
+  console.log(`\n✅ Готово! Собрано билетов: ${out.includedCount}`);
+  console.log(`📄 Конспект PDF:  ${out.conspectPdf}`);
+  console.log(`📝 Конспект DOCX: ${out.conspectDocx}`);
+  console.log(`📄 Шпоры PDF:     ${out.shporyPdf}`);
+  console.log(`📝 Шпоры DOCX:    ${out.shporyDocx}`);
+}
+
+main().catch((err) => {
+  console.error('❌ Ошибка сборки:', err);
+  process.exit(1);
+});
+
+

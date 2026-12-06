@@ -14,6 +14,8 @@ export interface CompiledTicketManifestItem {
   sourceExtension: string;
   /** Версия файла из таблицы `tickets`, по которой был собран черновик. */
   sourceFileVersion: number;
+  /** Версия черновика `.md` (увеличивается при каждой переконвертации или импорте правки). */
+  draftVersion: number;
   /** Статус проверки админом: 'draft' (требует проверки) или 'approved' (готов к финальной сборке). */
   reviewStatus: CompiledTicketReviewStatus;
   /** Дата/время последней конвертации из оригинала (ISO). */
