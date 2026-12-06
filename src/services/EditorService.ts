@@ -8,6 +8,8 @@ import { ticketRepository } from '../database/repositories/TicketRepo.js';
 import { ticketViewRepository } from '../database/repositories/TicketViewRepo.js';
 import { ticketSheetRepository } from '../database/sheetRepositories/TicketSheetRepository.js';
 
+import { compilationService } from './CompilationService.js';
+
 /**
  * Сервис бизнес-логики Редактора (проверяющего).
  * Обеспечивает просмотр закреплённых билетов, проверку решений, отправку на доработку,
@@ -97,6 +99,10 @@ export class EditorService {
     await ticketSheetRepository
       .updateTicketCellColor(ticketView.subjectName, ticketView.ticketNumber, TicketStatus.APPROVED)
       .catch((err) => console.error('Ошибка покраски ячейки в Sheets:', err));
+
+    compilationService.convertApprovedTicketsForSubject(ticketView.subjectId).catch((err) => {
+      console.error('EditorService: Ошибка фоновой конвертации билета в .md:', err);
+    });
 
     return ticketView;
   }

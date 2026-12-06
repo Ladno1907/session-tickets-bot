@@ -15,6 +15,7 @@ import { AdminTickSheetsScreen } from './admin-tick-sheets.screen.js';
 import { AdminTickAddUserScreen } from './admin-tick-add-user.screen.js';
 import { AdminTickDeadlinesScreen } from './admin-tick-deadlines.screen.js';
 import { AdminTickTicketsScreen } from './admin-tick-tickets.screen.js';
+import { AdminTickCompilationScreen } from './admin-tick-compilation.screen.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
 
 /**
@@ -54,6 +55,7 @@ export class AdminTicketingScreen implements BaseScreen {
 
     const keyboard = new InlineKeyboard()
       .text('🔄 Обновить статистику', 'tick_adm:refresh').row()
+      .text('📚 Сборка конспекта и шпор', 'tick_adm:compilation').row()
       .text('📥 Скачать файлы билетов', 'tick_adm:files').row()
       .text('💾 Скачать бэкап (БД + data)', 'admin_dl_backup').row()
       .text('📢 Массовая рассылка (Спам)', 'tick_adm:broadcast').row()
@@ -89,6 +91,7 @@ export class AdminTicketingScreen implements BaseScreen {
     if (data === 'tick_adm:add_user') return new AdminTickAddUserScreen();
     if (data === 'tick_adm:deadlines') return new AdminTickDeadlinesScreen();
     if (data === 'tick_adm:tickets') return new AdminTickTicketsScreen();
+    if (data === 'tick_adm:compilation') return new AdminTickCompilationScreen();
 
     if (data === 'admin_dl_backup') {
       try {
