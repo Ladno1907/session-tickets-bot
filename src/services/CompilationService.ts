@@ -1,13 +1,18 @@
 import { existsSync } from 'node:fs';
+import { bot } from '../bot.js';
+import { messageManager } from '../managers/MessageManager.js';
 import { TicketStatus } from '../types/entities.js';
 import { subjectRepository } from '../database/repositories/SubjectRepo.js';
 import { ticketRepository } from '../database/repositories/TicketRepo.js';
+import { userRepository } from '../database/repositories/UserRepo.js';
 import { ticketFileStorage } from '../storage/TicketFileStorage.js';
 import {
   compilationStorage,
   type CompiledTicketManifestItem,
   type SubjectCompilationManifest,
 } from '../storage/CompilationStorage.js';
+import { escapeMarkdown } from '../utils/format.js';
+import { chiefEditorService } from './ChiefEditorService.js';
 import { documentConverterService } from './DocumentConverterService.js';
 import { documentBuilderService, type BuiltOutputFiles } from './DocumentBuilderService.js';
 
@@ -378,6 +383,115 @@ export class CompilationService {
       subjectName: subject.subjectName,
       tickets: approvedTickets,
     });
+  }
+
+  /**
+   * Возвращает список получателей готовых материалов по предмету:
+   * студенты с назначенным билетом по этому предмету (`tickets.studentId`)
+   * и пользователи с `editor === 1`, без дублей `telegramId`.
+   */
+  public async getEligibleRecipientsForSubject(subjectId: number): Promise<{
+    subjectName: string;
+    recipientIds: number[];
+    subjectStudentsCount: number;
+    editorsCount: number;
+    totalCount: number;
+  }> {
+    const subject = await subjectRepository.findById(subjectId);
+    if (!subject) {
+      throw new Error(`Предмет с ID ${subjectId} не найден.`);
+    }
+
+    const [dbTickets, allUsers] = await Promise.all([
+      ticketRepository.findBySubjectIdSorted(subjectId),
+      userRepository.findAll(),
+    ]);
+
+    const studentIdSet = new Set<number>();
+    for (const t of dbTickets) {
+      if (t.studentId) {
+        studentIdSet.add(t.studentId);
+      }
+    }
+
+    const editorIdSet = new Set<number>();
+    for (const u of allUsers) {
+      if (u.editor === 1) {
+        editorIdSet.add(u.telegramId);
+      }
+    }
+
+    const uniqueRecipients = new Set<number>([...studentIdSet, ...editorIdSet]);
+
+    return {
+      subjectName: subject.subjectName,
+      recipientIds: Array.from(uniqueRecipients),
+      subjectStudentsCount: studentIdSet.size,
+      editorsCount: editorIdSet.size,
+      totalCount: uniqueRecipients.size,
+    };
+  }
+
+  /**
+   * Рассылает 4 готовых файла (`conspect.pdf`, `conspect.docx`, `shpory.pdf`, `shpory.docx`)
+   * и сопроводительное сообщение целевым получателям предмета.
+   */
+  public async broadcastSubjectOutputs(
+    adminTelegramId: number,
+    subjectId: number
+  ): Promise<{ subjectName: string; sentRecipients: number }> {
+    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+      throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
+    }
+
+    const outPaths = compilationStorage.getOutputPaths(subjectId);
+    const mediaPaths = [
+      outPaths.conspectPdf,
+      outPaths.conspectDocx,
+      outPaths.shporyPdf,
+      outPaths.shporyDocx,
+    ];
+
+    if (mediaPaths.some((p) => !existsSync(p))) {
+      throw new Error('Итоговые файлы ещё не собраны. Сначала нажмите «Собрать Конспект и Шпоры».');
+    }
+
+    const eligible = await this.getEligibleRecipientsForSubject(subjectId);
+    if (eligible.recipientIds.length === 0) {
+      throw new Error('Не найдено ни одного получателя по этому предмету.');
+    }
+
+    const safeSubject = eligible.subjectName
+      .trim()
+      .replace(/[\/\\:*?"<>|]/g, '_')
+      .replace(/\s+/g, '_');
+
+    const fileNames = [
+      `Конспект_${safeSubject}.pdf`,
+      `Конспект_${safeSubject}.docx`,
+      `Шпаргалки_${safeSubject}.pdf`,
+      `Шпаргалки_${safeSubject}.docx`,
+    ];
+
+    const captionText =
+      `📚 *Готовые материалы по предмету: ${escapeMarkdown(eligible.subjectName)}*\n\n` +
+      `Вложены итоговые файлы:\n` +
+      `• Конспект (PDF и DOCX)\n` +
+      `• Шпаргалки (PDF и DOCX)`;
+
+    for (const userId of eligible.recipientIds) {
+      if (captionText.length <= 1024) {
+        await messageManager.sendMediaToOne(bot, userId, mediaPaths, captionText, fileNames);
+      } else {
+        await messageManager.sendMediaToOne(bot, userId, mediaPaths, undefined, fileNames);
+        await messageManager.sendTextToOne(bot, userId, captionText);
+      }
+    }
+
+    return {
+      subjectName: eligible.subjectName,
+      sentRecipients: eligible.recipientIds.length,
+    };
   }
 }
 

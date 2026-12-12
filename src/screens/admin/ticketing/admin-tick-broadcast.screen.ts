@@ -26,6 +26,7 @@ type BroadcastStep =
 interface AttachedDoc {
   fileId: string;
   fileName: string;
+  kind?: 'document' | 'photo';
 }
 
 /**
@@ -101,8 +102,8 @@ export class AdminTickBroadcastScreen implements BaseScreen {
       }
 
       text += docs.length < 10
-        ? `Отправьте *файл (документ)* в этот чат (можно кидать по одному или сразу пачкой), либо нажмите кнопку ниже:`
-        : `Достигнут лимит в 10 файлов на один альбом. Нажмите «Далее к тексту»:`;
+        ? `Отправьте *файл (документ)* или *фото* в этот чат (можно кидать по одному или пачкой; чтобы не смешивать типы в альбоме, лучше отправлять без сжатия как «Файл»), либо нажмите кнопку ниже:`
+        : `Достигнут лимит в 10 вложений на один альбом. Нажмите «Далее к тексту»:`;
 
       if (docs.length > 0) {
         keyboard
@@ -118,13 +119,14 @@ export class AdminTickBroadcastScreen implements BaseScreen {
 
       text += `✏️ *Ввод текста объявления*\n\n` +
               `🎯 Получателей: *${recipients.length}*\n` +
-              `📎 Прикреплено файлов: *${docs.length}*\n\n`;
+              `📎 Прикреплено файлов: *${docs.length}*\n`;
 
       if (docs.length > 0) {
-        text += `Отправьте текстовое сообщение для рассылки (оно станет подписью к файлам) или нажмите «Отправить без текста»:`;
+        text += docs.map((d, i) => `${i + 1}. \`${escapeMarkdown(d.fileName)}\``).join('\n') + `\n\n`;
+        text += `Отправьте текстовое сообщение (до 1024 символов — подписью к вложениям, длиннее — отдельным сообщением следом) или нажмите «Отправить только файлы»:`;
         keyboard.text('📤 Отправить только файлы (без текста)', 'bc_act:send_only_files').row();
       } else {
-        text += `Отправьте следующим текстовым сообщением текст объявления — бот разошлёт его выбранным участникам:`;
+        text += `\nОтправьте следующим текстовым сообщением текст объявления — бот разошлёт его выбранным участникам:`;
       }
 
       keyboard
@@ -282,7 +284,12 @@ export class AdminTickBroadcastScreen implements BaseScreen {
       if (ctx.message?.document) {
         const docs: AttachedDoc[] = ctx.session.meta.bcDocs || [];
         if (docs.length >= 10) {
-          ctx.session.meta.notice = '⚠️ Максимум 10 файлов в одном альбоме! Нажмите «Далее к тексту».';
+          ctx.session.meta.notice = '⚠️ Максимум 10 вложений в одном альбоме! Нажмите «Далее к тексту».';
+          return this;
+        }
+
+        if (docs.some((d) => d.kind === 'photo')) {
+          ctx.session.meta.notice = '⚠️ Telegram не позволяет смешивать сжатые фото и документы в одном альбоме. Очистите вложения и отправьте всё без сжатия как «Файл».';
           return this;
         }
 
@@ -290,13 +297,36 @@ export class AdminTickBroadcastScreen implements BaseScreen {
         docs.push({
           fileId: doc.file_id,
           fileName: doc.file_name || `document_${docs.length + 1}`,
+          kind: 'document',
+        });
+        ctx.session.meta.bcDocs = docs;
+        return this;
+      }
+
+      if (ctx.message?.photo && ctx.message.photo.length > 0) {
+        const docs: AttachedDoc[] = ctx.session.meta.bcDocs || [];
+        if (docs.length >= 10) {
+          ctx.session.meta.notice = '⚠️ Максимум 10 вложений в одном альбоме! Нажмите «Далее к тексту».';
+          return this;
+        }
+
+        if (docs.some((d) => (d.kind ?? 'document') === 'document')) {
+          ctx.session.meta.notice = '⚠️ К документам нельзя добавить сжатое фото в тот же альбом. Отправьте изображение без сжатия как «Файл» (документ).';
+          return this;
+        }
+
+        const largestPhoto = ctx.message.photo[ctx.message.photo.length - 1];
+        docs.push({
+          fileId: largestPhoto.file_id,
+          fileName: `photo_${docs.length + 1}.jpg`,
+          kind: 'photo',
         });
         ctx.session.meta.bcDocs = docs;
         return this;
       }
 
       if (ctx.message) {
-        ctx.session.meta.notice = '⚠️ На этом шаге нужно отправить файл (документ) или нажать кнопку на клавиатуре.';
+        ctx.session.meta.notice = '⚠️ На этом шаге нужно отправить файл (документ), фото или нажать кнопку на клавиатуре.';
         return this;
       }
     }
@@ -318,10 +348,11 @@ export class AdminTickBroadcastScreen implements BaseScreen {
     try {
       if (docs.length > 0) {
         const fileIds = docs.map((d) => d.fileId);
+        const mediaTypes: ('document' | 'photo')[] = docs.map((d) => d.kind ?? 'document');
         if (formattedText && formattedText.length <= 1024) {
-          await messageManager.broadcastTelegramDocsWithCaption(bot, recipients, fileIds, formattedText);
+          await messageManager.broadcastTelegramDocsWithCaption(bot, recipients, fileIds, formattedText, mediaTypes);
         } else {
-          await messageManager.broadcastTelegramDocsWithCaption(bot, recipients, fileIds);
+          await messageManager.broadcastTelegramDocsWithCaption(bot, recipients, fileIds, undefined, mediaTypes);
           if (formattedText) {
             await messageManager.broadcastTextToUsers(bot, recipients, formattedText);
           }

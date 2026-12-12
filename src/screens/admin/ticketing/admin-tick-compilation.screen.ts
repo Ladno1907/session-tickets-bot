@@ -14,7 +14,7 @@ import { paginateItems, appendPaginationButtons } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
 
-type CompMode = 'subjects' | 'dashboard' | 'list' | 'ticket_card' | 'import_zip';
+type CompMode = 'subjects' | 'dashboard' | 'list' | 'ticket_card' | 'import_zip' | 'confirm_broadcast';
 
 /**
  * Экран конвейера сборки итогового конспекта и шпаргалок для Администратора.
@@ -189,6 +189,36 @@ export class AdminTickCompilationScreen implements BaseScreen {
     }
 
     // -----------------------------------------------------------------------
+    // РЕЖИМ 4.5: ПОДТВЕРЖДЕНИЕ ЦЕЛЕВОЙ РАССЫЛКИ ГОТОВЫХ МАТЕРИАЛОВ
+    // -----------------------------------------------------------------------
+    if (mode === 'confirm_broadcast') {
+      const eligible = await compilationService.getEligibleRecipientsForSubject(subjectId);
+
+      let text =
+        `📨 *Подтверждение рассылки материалов*\n\n` +
+        `📘 *Предмет:* ${escapeMarkdown(eligible.subjectName)}\n\n` +
+        `👥 *Получатели (без дублей Telegram ID):*\n` +
+        `• Студенты с назначенным билетом по предмету: *${eligible.subjectStudentsCount}*\n` +
+        `• Пользователи с ролью редактора: *${eligible.editorsCount}*\n` +
+        `• Итого уникальных получателей: *${eligible.totalCount}*\n\n` +
+        `Будут отправлены 4 файла (\`conspect.pdf\`, \`conspect.docx\`, \`shpory.pdf\`, \`shpory.docx\`) и сопроводительный текст.`;
+
+      if (notice) text += `\n\n${notice}`;
+
+      const kb = new InlineKeyboard();
+      if (eligible.totalCount > 0) {
+        kb.text('✅ Подтвердить рассылку', 'comp:broadcast_send').row();
+      }
+      kb.text('❌ Отмена', 'comp:to_dashboard');
+
+      return {
+        displayType: 'main_menu',
+        text,
+        reply_markup: kb,
+      };
+    }
+
+    // -----------------------------------------------------------------------
     // РЕЖИМ 5: ГЛАВНАЯ ПАНЕЛЬ ПРЕДМЕТА (DASHBOARD)
     // -----------------------------------------------------------------------
     const overview = await compilationService.getSubjectOverview(subjectId);
@@ -219,7 +249,8 @@ export class AdminTickCompilationScreen implements BaseScreen {
       .text('🚀 Собрать Конспект и Шпоры', 'comp:build_all').row();
 
     if (hasReadyOutputs) {
-      kb.text('📥 Скачать готовые PDF и DOCX', 'comp:download_outputs').row();
+      kb.text('📥 Скачать готовые PDF и DOCX', 'comp:download_outputs').row()
+        .text('📨 Разослать конспект и шпоры', 'comp:confirm_broadcast').row();
     }
 
     kb.text('⬅️ К выбору предмета', 'comp:to_subjects');
@@ -356,6 +387,23 @@ export class AdminTickCompilationScreen implements BaseScreen {
           ctx.session.meta.notice = '✅ Готовые файлы конспекта и шпаргалок отправлены в чат!';
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка отправки файлов: ${e.message || e}`;
+        }
+        return this;
+      }
+
+      if (data === 'comp:confirm_broadcast') {
+        ctx.session.meta.compMode = 'confirm_broadcast';
+        return this;
+      }
+
+      if (data === 'comp:broadcast_send') {
+        try {
+          const res = await compilationService.broadcastSubjectOutputs(ctx.from.id, subjectId);
+          ctx.session.meta.compMode = 'dashboard';
+          ctx.session.meta.notice = `✅ Конспект и шпоры по предмету «${escapeMarkdown(res.subjectName)}» разосланы *${res.sentRecipients}* получателям!`;
+        } catch (e: any) {
+          ctx.session.meta.compMode = 'dashboard';
+          ctx.session.meta.notice = `❌ Ошибка рассылки материалов: ${e.message || e}`;
         }
         return this;
       }

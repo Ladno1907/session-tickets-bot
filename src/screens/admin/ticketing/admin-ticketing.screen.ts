@@ -33,9 +33,7 @@ export class AdminTicketingScreen implements BaseScreen {
     const deadlinesPart = await getDeadlinesText(ctx.from.id);
     const progressStats = await chiefEditorService.getTicketingProgressStats(ctx.from.id);
 
-    let text = isFinished
-      ? `🏁 *Панель Администратора: Сессия завершена*\n\n`
-      : `🎫 *Панель Администратора: Подготовка и проверка билетов*\n\n`;
+    let text = `🎫 *Панель Администратора: Подготовка и проверка билетов*\n\n`;
 
     text += `${deadlinesPart}\n📊 *Прогресс по предметам:*\n`;
 
@@ -66,7 +64,7 @@ export class AdminTicketingScreen implements BaseScreen {
       .text('📥 Скачать журнал фидбека', 'admin_dl_feedback').row();
 
     if (!isFinished) {
-      keyboard.text('🏁 Завершить сессию (Закрыть приём)', 'tick_adm:finish').row();
+      keyboard.text('🏁 Зафиксировать основной дедлайн', 'tick_adm:finish').row();
     }
 
     keyboard.text('💬 Обратная связь', 'open_feedback');
@@ -109,10 +107,10 @@ export class AdminTicketingScreen implements BaseScreen {
       try {
         await chiefEditorService.startNextStage(ctx.from!.id);
         ctx.session.meta = {};
-        ctx.session.meta.notice = '🏁 Сессия официально завершена! Приём новых решений закрыт.';
+        ctx.session.meta.notice = '🏁 Основной срок сдачи зафиксирован (этап FINISHED). Сдача и проверка билетов остаются открытыми.';
         return this;
       } catch (e: any) {
-        ctx.session.meta.notice = `❌ Ошибка завершения: ${e.message || e}`;
+        ctx.session.meta.notice = `❌ Ошибка перехода этапа: ${e.message || e}`;
         return this;
       }
     }

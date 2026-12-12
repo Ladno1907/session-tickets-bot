@@ -1,9 +1,8 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
-import { ProcessStage, TicketStatus } from '../../../types/entities.js';
+import { TicketStatus } from '../../../types/entities.js';
 import { editorService } from '../../../services/EditorService.js';
-import { stageManager } from '../../../managers/StageManager.js';
 import { EditorTicketReviewScreen } from './editor-ticket-review.screen.js';
 import { paginateItems, appendPaginationButtons } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
@@ -20,13 +19,9 @@ export class EditorTicketingScreen implements BaseScreen {
   async render(ctx: MyContext, notice?: string): Promise<RenderResult> {
     if (!ctx.from) throw new Error('Пользователь не найден');
 
-    const stage = await stageManager.getCurrentStageFast();
-    const isFinished = stage === ProcessStage.FINISHED;
     const tickets = await editorService.getTicketsForEditor(ctx.from.id);
 
-    let text = isFinished
-      ? `🏁 *Сессия завершена: Панель Редактора*\n\n`
-      : `👑 *Панель Проверки Редактора*\n\n`;
+    let text = `👑 *Панель Проверки Редактора*\n\n`;
 
     const keyboard = new InlineKeyboard();
 

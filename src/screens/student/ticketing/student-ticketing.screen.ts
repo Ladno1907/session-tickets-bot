@@ -1,9 +1,8 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
-import { ProcessStage, TicketStatus } from '../../../types/entities.js';
+import { TicketStatus } from '../../../types/entities.js';
 import { studentService } from '../../../services/StudentService.js';
-import { stageManager } from '../../../managers/StageManager.js';
 import { StudentTicketSelectScreen } from './student-ticket-select.screen.js';
 import { paginateItems, appendPaginationButtons } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
@@ -19,13 +18,9 @@ export class StudentTicketingScreen implements BaseScreen {
   async render(ctx: MyContext, notice?: string): Promise<RenderResult> {
     if (!ctx.from) throw new Error('Пользователь не найден');
 
-    const stage = await stageManager.getCurrentStageFast();
-    const isFinished = stage === ProcessStage.FINISHED;
     const tickets = await studentService.getTicketsForStudent(ctx.from.id);
 
-    let text = isFinished
-      ? `🏁 *Сессия завершена! Ваши итоговые билеты:*\n\n`
-      : `🎫 *Личный кабинет: Сдача билетов*\n\n`;
+    let text = `🎫 *Личный кабинет: Сдача билетов*\n\n`;
 
     const keyboard = new InlineKeyboard();
 
@@ -65,7 +60,7 @@ export class StudentTicketingScreen implements BaseScreen {
 
     if (notice) text += `\n\n${notice}`;
 
-    if (!isFinished && tickets.length > 0) {
+    if (tickets.length > 0) {
       keyboard.text('📤 Отправить решение', 'st_tick:select').row();
     }
     keyboard.text('🔄 Обновить список', 'st_tick:refresh').row()

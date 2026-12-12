@@ -354,19 +354,44 @@ export class MessageManager {
   /**
    * Отправляет один документ или группу документов (альбомами по 10 штук) одному пользователю.
    */
-  public async sendMediaToOne(bot: Bot<MyContext>, userId: number, media: string | string[]): Promise<boolean> {
+  public async sendMediaToOne(
+    bot: Bot<MyContext>,
+    userId: number,
+    media: string | string[],
+    caption?: string,
+    fileNames?: string[]
+  ): Promise<boolean> {
     try {
       if (Array.isArray(media)) {
         const albumChunks = this.chunkArray(media, 10);
-        for (const chunk of albumChunks) {
+        let globalOffset = 0;
+
+        for (let chunkIdx = 0; chunkIdx < albumChunks.length; chunkIdx++) {
+          const chunk = albumChunks[chunkIdx];
+          const isLastChunk = chunkIdx === albumChunks.length - 1;
+
           await bot.api.sendMediaGroup(
             userId,
-            chunk.map((m) => ({ type: 'document', media: new InputFile(m) }))
+            chunk.map((m, idx, arr) => {
+              const customName = fileNames?.[globalOffset + idx];
+              const attachCaption = Boolean(caption && isLastChunk && idx === arr.length - 1);
+              return {
+                type: 'document' as const,
+                media: customName ? new InputFile(m, customName) : new InputFile(m),
+                ...(attachCaption ? { caption, parse_mode: 'Markdown' as const } : {}),
+              };
+            })
           );
+          globalOffset += chunk.length;
           await new Promise((resolve) => setTimeout(resolve, config.delayMs));
         }
       } else {
-        await bot.api.sendDocument(userId, new InputFile(media));
+        const customName = fileNames?.[0];
+        await bot.api.sendDocument(
+          userId,
+          customName ? new InputFile(media, customName) : new InputFile(media),
+          caption ? { caption, parse_mode: 'Markdown' } : undefined
+        );
         await new Promise((resolve) => setTimeout(resolve, config.delayMs));
       }
       return true;
@@ -411,28 +436,48 @@ export class MessageManager {
   }
 
   /**
-   * Рассылает 1 документ или альбом документов (до 10 штук) по их Telegram `file_id`
+   * Рассылает 1 вложение или альбом (до 10 штук: `document` или `photo`) по их Telegram `file_id`
    * с общей подписью списку пользователей.
    */
   public async broadcastTelegramDocsWithCaption(
     bot: Bot<MyContext>,
     userIds: number[],
     fileIds: string[],
-    caption?: string
+    caption?: string,
+    mediaTypes?: ('document' | 'photo')[]
   ): Promise<void> {
+    const resolvedTypes = fileIds.map((_, idx) => mediaTypes?.[idx] ?? 'document');
+
     for (const userId of userIds) {
       try {
         if (fileIds.length === 1) {
-          await bot.api.sendDocument(userId, fileIds[0], {
-            ...(caption ? { caption, parse_mode: 'Markdown' } : {}),
-          });
+          const opts = caption ? { caption, parse_mode: 'Markdown' as const } : {};
+          if (resolvedTypes[0] === 'photo') {
+            await bot.api.sendPhoto(userId, fileIds[0], opts);
+          } else {
+            await bot.api.sendDocument(userId, fileIds[0], opts);
+          }
         } else if (fileIds.length > 1) {
-          const mediaGroup = fileIds.slice(0, 10).map((id, idx, arr) => ({
-            type: 'document' as const,
-            media: id,
-            ...(caption && idx === arr.length - 1 ? { caption, parse_mode: 'Markdown' as const } : {}),
-          }));
-          await bot.api.sendMediaGroup(userId, mediaGroup);
+          const limitedIds = fileIds.slice(0, 10);
+          if (resolvedTypes[0] === 'photo') {
+            await bot.api.sendMediaGroup(
+              userId,
+              limitedIds.map((id, idx, arr) => ({
+                type: 'photo' as const,
+                media: id,
+                ...(caption && idx === arr.length - 1 ? { caption, parse_mode: 'Markdown' as const } : {}),
+              }))
+            );
+          } else {
+            await bot.api.sendMediaGroup(
+              userId,
+              limitedIds.map((id, idx, arr) => ({
+                type: 'document' as const,
+                media: id,
+                ...(caption && idx === arr.length - 1 ? { caption, parse_mode: 'Markdown' as const } : {}),
+              }))
+            );
+          }
         }
       } catch (error) {
         console.error(`MessageManager: Ошибка отправки вложений рассылки пользователю ${userId}:`, error);

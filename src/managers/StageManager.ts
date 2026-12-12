@@ -153,12 +153,12 @@ export class StageManager {
     }
 
     if (oldStage === ProcessStage.TICKETING && newStage === ProcessStage.FINISHED) {
-      console.log('StageManager: [TRIGGER] Окончание этапа сдачи билетов.');
+      console.log('StageManager: [TRIGGER] Фиксация основного срока сдачи билетов.');
 
       await messageManager.refreshAllMainMenus(
         bot,
         newStage,
-        '🏁 *Прием файлов ответов закрыт!* Все билеты зафиксированы на проверку, сессия официально завершена.'
+        '🏁 *Основной срок сдачи билетов зафиксирован.* Досдача оставшихся билетов и проверка в /user и /editor по-прежнему доступны.'
       );
     }
   }
