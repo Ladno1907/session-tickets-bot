@@ -1,61 +1,8 @@
-import { readdir, copyFile, mkdir, rename } from 'node:fs/promises';
+import { readdir } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { documentConverterService } from '../services/DocumentConverterService.js';
 import { compilationStorage } from '../storage/CompilationStorage.js';
-
-const execFileAsync = promisify(execFile);
-
-async function findLibreOfficeBinary(): Promise<string> {
-  const candidates =
-    process.platform === 'win32'
-      ? [
-          'soffice',
-          'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
-          'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
-        ]
-      : ['soffice', 'libreoffice'];
-
-  for (const cmd of candidates) {
-    try {
-      await execFileAsync(cmd, ['--version']);
-      return cmd;
-    } catch {}
-  }
-
-  throw new Error('Для конвертации .docx в эталонный PDF требуется установленный LibreOffice (soffice).');
-}
-
-async function convertSourceToPdf(
-  sofficeCmd: string,
-  sourcePath: string,
-  ext: string,
-  outPdfPath: string
-): Promise<void> {
-  if (ext === '.pdf') {
-    await copyFile(sourcePath, outPdfPath);
-    return;
-  }
-
-  const outDir = join(outPdfPath, '..');
-  await execFileAsync(sofficeCmd, [
-    '--headless',
-    '--convert-to',
-    'pdf',
-    '--outdir',
-    outDir,
-    sourcePath,
-  ]);
-
-  const generatedName = `${basename(sourcePath, extname(sourcePath))}.pdf`;
-  const generatedPath = join(outDir, generatedName);
-
-  if (existsSync(generatedPath) && generatedPath !== outPdfPath) {
-    await rename(generatedPath, outPdfPath);
-  }
-}
 
 async function main(): Promise<void> {
   const rawFilter = (process.argv[2] || '').toLowerCase().replace(/^\./, '');
@@ -87,12 +34,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const sofficeCmd = targetExt === '.docx' ? await findLibreOfficeBinary() : 'soffice';
-
   await compilationStorage.ensureSubjectDirs(subjectId);
-  const subjectDir = join(process.cwd(), 'data', 'compiled', String(subjectId));
-  const sourcePdfDir = join(subjectDir, 'source_pdf');
-  await mkdir(sourcePdfDir, { recursive: true });
 
   console.log(`🚀 Этап [${rawFilter.toUpperCase()}]: найдено файлов — ${files.length}`);
   console.log(`📂 Папка результатов: data/compiled/${subjectId}/\n`);
@@ -124,8 +66,7 @@ async function main(): Promise<void> {
         sourceExtension: targetExt,
       });
 
-      const pdfOutPath = join(sourcePdfDir, `ticket_${ticketNumber}.pdf`);
-      await convertSourceToPdf(sofficeCmd, filePath, targetExt, pdfOutPath);
+      const pdfOutPath = join(process.cwd(), 'data', 'compiled', String(subjectId), 'source_pdf', `ticket_${ticketNumber}.pdf`);
 
       console.log(`   ✅ MD:       ${mdPath}`);
       console.log(`   📄 Исх. PDF: ${pdfOutPath}\n`);

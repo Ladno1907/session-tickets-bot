@@ -1,30 +1,25 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
-import { join, extname } from 'node:path';
-import { createRequire } from 'node:module';
+import { join, dirname, extname } from 'node:path';
 import MarkdownIt from 'markdown-it';
 import katex from 'katex';
 import puppeteer from 'puppeteer';
 import { compilationStorage } from '../storage/CompilationStorage.js';
 
-const require = createRequire(import.meta.url);
-const rawHtmlToDocx = require('html-to-docx');
-const htmlToDocxFn: (
-  html: string,
-  headerHtml?: string | null,
-  options?: Record<string, any>
-) => Promise<Buffer> =
-  typeof rawHtmlToDocx === 'function' ? rawHtmlToDocx : rawHtmlToDocx?.default;
-
 export interface ApprovedTicketEntry {
   ticketNumber: number;
   question: string;
+  authorName?: string;
+  editorName?: string;
 }
 
 export interface BuildHtmlInput {
   subjectId: number;
   subjectName: string;
   tickets: ApprovedTicketEntry[];
+  year?: number;
+  teacherName?: string;
+  examNotes?: string;
 }
 
 export interface BuiltHtmlPair {
@@ -35,14 +30,12 @@ export interface BuiltHtmlPair {
 
 export interface BuiltOutputFiles {
   conspectPdf: string;
-  conspectDocx: string;
   shporyPdf: string;
-  shporyDocx: string;
   includedCount: number;
 }
 
 /**
- * Сервис сборки итоговых документов по предмету (Конспект и Шпаргалки в PDF и DOCX)
+ * Сервис сборки итоговых документов по предмету (Конспект и Шпаргалки в PDF)
  * из одобренных `.md` черновиков.
  */
 export class DocumentBuilderService {
@@ -100,49 +93,34 @@ export class DocumentBuilderService {
   private renderTicketMarkdownToHtml(mdText: string): string {
     const mathBlocks: string[] = [];
 
-    let protectedMd = mdText.replace(/\$\$([\s\S]+?)\$\$/g, (_match, expr) => {
-      let rendered = '';
+    const renderMath = (expr: string, displayMode: boolean): string => {
       try {
-        rendered = katex.renderToString(expr.trim(), {
-          displayMode: true,
+        return katex.renderToString(expr.trim(), {
+          displayMode,
           throwOnError: false,
           strict: false,
         });
       } catch {
-        rendered = `<pre class="math-fallback">$$${expr}$$</pre>`;
+        return displayMode
+          ? `<pre class="math-fallback">$$${expr}$$</pre>`
+          : `<code class="math-fallback">$${expr}$</code>`;
       }
-      const idx = mathBlocks.push(rendered) - 1;
-      return `\n\n@@MATH_BLOCK_${idx}@@\n\n`;
+    };
+
+    let protectedMd = mdText.replace(/\$\$([\s\S]+?)\$\$/g, (_m, expr: string) => {
+      const idx = mathBlocks.push(renderMath(expr, true)) - 1;
+      return `\n\n@@MATH_${idx}@@\n\n`;
     });
 
-    protectedMd = protectedMd.replace(/\$([^\n$]+?)\$/g, (_match, expr) => {
-      let rendered = '';
-      try {
-        rendered = katex.renderToString(expr.trim(), {
-          displayMode: false,
-          throwOnError: false,
-          strict: false,
-        });
-      } catch {
-        rendered = `<code class="math-fallback">$${expr}$</code>`;
-      }
-      const idx = mathBlocks.push(rendered) - 1;
-      return `@@MATH_INLINE_${idx}@@`;
+    protectedMd = protectedMd.replace(/\$([^\n$]+?)\$/g, (_m, expr: string) => {
+      const idx = mathBlocks.push(renderMath(expr, false)) - 1;
+      return `@@MATH_${idx}@@`;
     });
 
-    const md = new MarkdownIt({
-      html: true,
-      linkify: true,
-      typographer: true,
-    });
-
-    let html = md.render(protectedMd);
-
-    html = html.replace(/@@MATH_(?:BLOCK|INLINE)_(\d+)@@/g, (_m, idxStr) => {
-      return mathBlocks[Number(idxStr)] || '';
-    });
-
-    return html;
+    const md = new MarkdownIt({ html: true, linkify: true, typographer: true });
+    return md
+      .render(protectedMd)
+      .replace(/@@MATH_(\d+)@@/g, (_m, idxStr) => mathBlocks[Number(idxStr)] || '');
   }
 
   public async buildSubjectHtmlPair(input: BuildHtmlInput): Promise<BuiltHtmlPair> {
@@ -155,6 +133,8 @@ export class DocumentBuilderService {
       ticketNumber: number;
       question: string;
       bodyHtml: string;
+      authorName?: string;
+      editorName?: string;
     }[] = [];
 
     for (const item of sortedTickets) {
@@ -185,6 +165,8 @@ export class DocumentBuilderService {
         ticketNumber: item.ticketNumber,
         question: resolvedQuestion,
         bodyHtml,
+        authorName: item.authorName?.trim() || undefined,
+        editorName: item.editorName?.trim() || undefined,
       });
     }
 
@@ -192,7 +174,13 @@ export class DocumentBuilderService {
       throw new Error('Нет ни одного готового .md файла для сборки документа.');
     }
 
-    const conspectHtml = this.wrapConspectTemplate(input.subjectName, renderedSections, katexCss);
+    const extraMeta = {
+      year: input.year ?? new Date().getFullYear(),
+      teacherName: input.teacherName?.trim() || undefined,
+      examNotes: input.examNotes?.trim() || undefined,
+    };
+
+        const conspectHtml = this.wrapConspectTemplate(input.subjectName, renderedSections, katexCss, extraMeta);
     const shporyHtml = this.wrapShporyTemplate(input.subjectName, renderedSections, katexCss);
 
     return {
@@ -203,14 +191,17 @@ export class DocumentBuilderService {
   }
 
   /**
-   * Собирает полный комплект итоговых файлов предмета (`conspect.pdf`, `conspect.docx`,
-   * `shpory.pdf`, `shpory.docx`) в папку `data/compiled/<subjectId>/output/`.
+   * Собирает итоговые PDF-файлы предмета (`conspect.pdf`, `shpory.pdf`)
+   * в папку `data/compiled/<subjectId>/output/`.
    */
   public async buildAllSubjectOutputs(input: BuildHtmlInput): Promise<BuiltOutputFiles> {
     await compilationStorage.ensureSubjectDirs(input.subjectId);
     const paths = compilationStorage.getOutputPaths(input.subjectId);
 
     const { conspectHtml, shporyHtml, includedCount } = await this.buildSubjectHtmlPair(input);
+    const outDir = dirname(paths.conspectPdf);
+    await writeFile(join(outDir, 'conspect.html'), conspectHtml, 'utf-8');
+    await writeFile(join(outDir, 'shpory.html'), shporyHtml, 'utf-8');
 
     const browser = await puppeteer.launch({
       headless: true,
@@ -220,7 +211,27 @@ export class DocumentBuilderService {
     try {
       const page = await browser.newPage();
 
+      const fitOverflowingFormulas = async () => {
+        await page.evaluate(async () => {
+          await document.fonts.ready;
+          const displayBlocks = document.querySelectorAll<HTMLElement>('.katex-display');
+          for (const block of displayBlocks) {
+            const katexEl = block.querySelector<HTMLElement>('.katex');
+            if (!katexEl) continue;
+
+            const availableWidth = block.clientWidth;
+            const actualWidth = katexEl.scrollWidth;
+            if (availableWidth > 0 && actualWidth > availableWidth) {
+              const currentPx = parseFloat(getComputedStyle(katexEl).fontSize);
+              const ratio = (availableWidth / actualWidth) * 0.98;
+              katexEl.style.fontSize = `${(currentPx * ratio).toFixed(2)}px`;
+            }
+          }
+        });
+      };
+
       await page.setContent(conspectHtml, { waitUntil: 'load' });
+      await fitOverflowingFormulas();
       await page.pdf({
         path: paths.conspectPdf,
         format: 'A4',
@@ -234,6 +245,26 @@ export class DocumentBuilderService {
       });
 
       await page.setContent(shporyHtml, { waitUntil: 'load' });
+      await fitOverflowingFormulas();
+      await page.evaluate(() => {
+        const pxPerMm = 96 / 25.4;
+        const maxColHeightPx = (297 - 8 - 8) * pxPerMm;
+        const tickets = document.querySelectorAll<HTMLElement>('.shpora-ticket');
+
+        for (const el of tickets) {
+          const h = el.scrollHeight;
+          const fitsInSingleColumn = h <= maxColHeightPx;
+          const fitsInTwoColumns = !fitsInSingleColumn && h <= maxColHeightPx * 1.92;
+
+          el.style.breakInside = fitsInSingleColumn ? 'avoid' : 'auto';
+          el.style.setProperty('page-break-inside', fitsInSingleColumn ? 'avoid' : 'auto');
+
+          if (fitsInTwoColumns) {
+            el.style.breakBefore = 'column';
+            el.style.setProperty('page-break-before', 'column');
+          }
+        }
+      });
       await page.pdf({
         path: paths.shporyPdf,
         format: 'A4',
@@ -243,41 +274,10 @@ export class DocumentBuilderService {
       await browser.close();
     }
 
-    const conspectCleanHtml = this.prepareHtmlForDocx(conspectHtml, false);
-    const conspectDocxBuf = await htmlToDocxFn(conspectCleanHtml, null, {
-      table: { row: { cantSplit: true } },
-      footer: true,
-      pageNumber: true,
-      font: 'Times New Roman',
-      fontSize: 24,
-      margins: { top: 850, right: 794, bottom: 850, left: 1020 },
-    });
-    await writeFile(paths.conspectDocx, conspectDocxBuf);
-
-    const shporyCleanHtml = this.prepareHtmlForDocx(shporyHtml, true);
-    const shporyDocxBuf = await htmlToDocxFn(shporyCleanHtml, null, {
-      table: { row: { cantSplit: true } },
-      font: 'Arial',
-      fontSize: 16,
-      margins: { top: 340, right: 340, bottom: 340, left: 340 },
-    });
-    await writeFile(paths.shporyDocx, shporyDocxBuf);
-
     return {
       ...paths,
       includedCount,
     };
-  }
-
-  private prepareHtmlForDocx(fullHtml: string, isCompact: boolean): string {
-    const withoutBigStyle = fullHtml.replace(/<style>[\s\S]*?<\/style>/i, '');
-    const withoutMathmlDup = withoutBigStyle.replace(/<span class="katex-mathml">[\s\S]*?<\/span>/g, '');
-
-    const compactStyle = isCompact
-      ? '<style>body { font-family: Arial, sans-serif; font-size: 8pt; } p { margin: 2px 0; text-align: justify; } table { border-collapse: collapse; width: 100%; } td, th { border: 1px solid #444; padding: 2px; }</style>'
-      : '<style>body { font-family: "Times New Roman", serif; font-size: 12pt; } h1 { font-size: 15pt; } p { margin: 6px 0; text-align: justify; } table { border-collapse: collapse; width: 100%; } td, th { border: 1px solid #444; padding: 4px; }</style>';
-
-    return withoutMathmlDup.replace('</head>', `${compactStyle}</head>`);
   }
 
   // =========================================================================
@@ -286,31 +286,71 @@ export class DocumentBuilderService {
 
   private wrapConspectTemplate(
     subjectName: string,
-    sections: { ticketNumber: number; question: string; bodyHtml: string }[],
-    katexCss: string
+    sections: {
+      ticketNumber: number;
+      question: string;
+      bodyHtml: string;
+      authorName?: string;
+      editorName?: string;
+    }[],
+    katexCss: string,
+    extraMeta: { year: number; teacherName?: string; examNotes?: string }
   ): string {
+    const uniqueAuthors = Array.from(
+      new Set(sections.map((s) => s.authorName).filter((v): v is string => Boolean(v)))
+    ).sort((a, b) => a.localeCompare(b, 'ru'));
+
+    const uniqueEditors = Array.from(
+      new Set(sections.map((s) => s.editorName).filter((v): v is string => Boolean(v)))
+    ).sort((a, b) => a.localeCompare(b, 'ru'));
+
+    const titleDetails: string[] = [];
+    if (extraMeta.teacherName) {
+      titleDetails.push(`<div><strong>Преподаватель:</strong> ${this.escapeHtml(extraMeta.teacherName)}</div>`);
+    }
+    if (uniqueEditors.length > 0) {
+      titleDetails.push(`<div><strong>Редакторы:</strong> ${this.escapeHtml(uniqueEditors.join(', '))}</div>`);
+    }
+    if (uniqueAuthors.length > 0) {
+      titleDetails.push(`<div><strong>Авторы:</strong> ${this.escapeHtml(uniqueAuthors.join(', '))}</div>`);
+    }
+    if (extraMeta.examNotes) {
+      titleDetails.push(`<div><strong>Особенности экзамена:</strong> ${this.escapeHtml(extraMeta.examNotes)}</div>`);
+    }
+
     const tocItems = sections
       .map(
         (s) =>
           `<li class="toc-item">` +
-          `<a href="#ticket-${s.ticketNumber}">` +
+          `<a href="#ticket-${s.ticketNumber}" class="toc-link">` +
           `<span class="toc-num">Билет №${s.ticketNumber}.</span> ` +
           `<span class="toc-text">${this.escapeHtml(s.question)}</span>` +
+          `<span class="toc-leader"></span>` +
           `</a>` +
           `</li>`
       )
       .join('\n');
 
     const articles = sections
-      .map(
-        (s) =>
+      .map((s) => {
+        const attributionParts: string[] = [];
+        if (s.authorName) attributionParts.push(`Автор: ${this.escapeHtml(s.authorName)}`);
+        if (s.editorName) attributionParts.push(`Редактор: ${this.escapeHtml(s.editorName)}`);
+        const attributionHtml =
+          attributionParts.length > 0
+            ? `<div class="ticket-attribution">${attributionParts.join(' · ')}</div>`
+            : '';
+
+        return (
           `<article class="ticket-block" id="ticket-${s.ticketNumber}">` +
           `<h2 class="ticket-heading">Билет №${s.ticketNumber}. ${this.escapeHtml(s.question)}</h2>` +
+          `${attributionHtml}` +
           `<div class="ticket-body">` +
           `${s.bodyHtml}` +
           `</div>` +
           `</article>`
-      )
+        );
+      })
       .join('\n');
 
     return `
@@ -389,9 +429,36 @@ body {
   text-decoration: none;
   display: block;
 }
+.toc-link {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.toc-text {
+  min-width: 0;
+}
+.toc-leader {
+  flex: 1 0 18px;
+  border-bottom: 1pt dotted #666;
+  margin-bottom: 3px;
+}
 .toc-num {
   font-weight: bold;
   color: #000;
+}
+.doc-extra-meta {
+  margin-top: 8px;
+  font-size: 10pt;
+  line-height: 1.4;
+  color: #333;
+}
+.ticket-attribution {
+  font-size: 9.5pt;
+  color: #555;
+  margin: -5px 0 8px 0;
+  break-after: avoid;
+  page-break-after: avoid;
 }
 .ticket-block {
   margin-bottom: 22px;
@@ -400,6 +467,8 @@ body {
 }
 .ticket-block:last-child {
   border-bottom: none;
+  margin-bottom: 0;
+  padding-bottom: 0;
 }
 .ticket-heading {
   font-size: 13.5pt;
@@ -409,6 +478,8 @@ body {
   padding-bottom: 4px;
   border-bottom: 1pt solid #333;
   line-height: 1.3;
+  break-inside: avoid;
+  page-break-inside: avoid;
   break-after: avoid;
   page-break-after: avoid;
 }
@@ -416,7 +487,10 @@ h2, h3 {
   font-size: 12pt;
   font-weight: bold;
   margin: 10px 0 4px 0;
+  break-inside: avoid;
+  page-break-inside: avoid;
   break-after: avoid;
+  page-break-after: avoid;
 }
 p {
   margin: 0 0 7px 0;
@@ -469,13 +543,59 @@ p > em:only-child {
   margin-bottom: 8px;
 }
 .katex {
-  font-size: 1.18em;
+  font-size: 1.34em;
+}
+table .katex {
+  font-size: 13pt;
 }
 .katex-display {
-  font-size: 1.08em;
+  font-size: 1.16em;
   margin: 10px 0;
   overflow-x: auto;
   break-inside: avoid;
+}
+.katex .minner > .mopen .delimsizing,
+.katex .minner > .mclose .delimsizing,
+.katex .minner > .mopen .delimcenter,
+.katex .minner > .mclose .delimcenter {
+  display: inline-block;
+  transform: scaleY(1.3);
+  transform-origin: center;
+}
+.norm-bar {
+  box-sizing: content-box;
+  display: inline-block;
+  width: 0.14em;
+  height: 0.92em;
+  border-left: 0.055em solid currentColor;
+  border-right: 0.055em solid currentColor;
+  vertical-align: -0.12em;
+  margin: 0 0.1em;
+}
+.abs-bar {
+  box-sizing: content-box;
+  display: inline-block;
+  width: 0;
+  height: 0.92em;
+  border-left: 0.055em solid currentColor;
+  vertical-align: -0.12em;
+  margin: 0 0.08em;
+}
+.neq-sign {
+  position: relative;
+  display: inline-block;
+  padding: 0 0.14em;
+  font-style: normal;
+}
+.neq-sign::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0.1em;
+  width: 0.06em;
+  height: 0.82em;
+  background: currentColor;
+  transform: translateX(-50%) rotate(26deg);
 }
 .math-fallback {
   color: #b00020;
@@ -487,7 +607,8 @@ p > em:only-child {
 <div class="doc-header">
   <div class="doc-subtitle">Экзаменационный конспект</div>
   <div class="doc-title">${this.escapeHtml(subjectName)}</div>
-  <div class="doc-meta">Всего билетов: ${sections.length}</div>
+  <div class="doc-meta">Всего билетов: ${sections.length} · ${extraMeta.year}</div>
+  ${titleDetails.length > 0 ? `<div class="doc-extra-meta">${titleDetails.join('\n  ')}</div>` : ''}
 </div>
 
 <div class="toc-section">
@@ -513,6 +634,12 @@ ${articles}
     sections: { ticketNumber: number; question: string; bodyHtml: string }[],
     katexCss: string
   ): string {
+    const compactTocItems = sections
+      .map(
+        (s) => `<li class="shpora-toc-item">${s.ticketNumber}. ${this.escapeHtml(s.question)}</li>`
+      )
+      .join('\n');
+
     const articles = sections
       .map(
         (s) =>
@@ -542,6 +669,10 @@ ${katexCss}
 * {
   box-sizing: border-box;
 }
+html,
+body {
+  min-height: 100%;
+}
 body {
   font-family: "Arial", "Liberation Sans", sans-serif;
   font-size: 6.8pt;
@@ -549,6 +680,12 @@ body {
   color: #000;
   margin: 0;
   padding: 0;
+  background-image:
+    linear-gradient(to right, #000, #000),
+    linear-gradient(to right, #000, #000);
+  background-size: 0.5pt 100%, 0.5pt 100%;
+  background-position: calc(33.3333%) 0, calc(66.6667%) 0;
+  background-repeat: no-repeat;
 }
 .shpory-banner {
   font-size: 7.5pt;
@@ -557,18 +694,42 @@ body {
   border-bottom: 0.75pt solid #000;
   padding-bottom: 2px;
   margin-bottom: 3px;
+  background: #fff;
 }
 .shpory-columns {
   column-count: 3;
   column-gap: 6mm;
-  column-rule: 0.5pt solid #000;
+}
+.shpora-toc {
+  padding: 2px 1.5mm 3px 1.5mm;
+  margin-bottom: 3px;
+  border-bottom: 0.5pt solid #000;
+}
+.shpora-toc-title {
+  font-weight: bold;
+  font-size: 6.5pt;
+  margin-bottom: 1.5px;
+}
+.shpora-toc-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.shpora-toc-item {
+  font-size: 5.9pt;
+  line-height: 1.12;
+  margin-bottom: 0.8px;
+  overflow-wrap: anywhere;
+  hyphens: auto;
 }
 .shpora-ticket {
   padding: 2px 1.5mm 3px 1.5mm;
   margin-bottom: 3px;
   border-bottom: 0.4pt solid #777;
-  break-inside: avoid;
-  page-break-inside: avoid;
+}
+.shpora-body {
+  orphans: 4;
+  widows: 4;
 }
 .shpora-header {
   font-weight: bold;
@@ -577,6 +738,8 @@ body {
   margin-bottom: 2px;
   color: #000;
   text-align: justify;
+  break-inside: avoid;
+  page-break-inside: avoid;
   break-after: avoid;
   page-break-after: avoid;
 }
@@ -624,11 +787,15 @@ th {
 }
 img {
   display: block;
-  max-width: 94%;
-  max-height: 75px;
+  width: 100%;
+  max-width: 100%;
   height: auto;
-  margin: 1.5px auto;
-  object-fit: contain;
+  margin: 2px auto;
+  position: relative;
+  z-index: 1;
+  background: #fff;
+  break-inside: avoid;
+  page-break-inside: avoid;
 }
 p > em:only-child {
   display: block;
@@ -639,12 +806,62 @@ p > em:only-child {
   margin-bottom: 1.5px;
 }
 .katex {
-  font-size: 1.15em;
+  font-size: 1.32em;
+}
+table .katex {
+  font-size: 9pt;
 }
 .katex-display {
-  font-size: 1.06em;
+  font-size: 1.14em;
   margin: 2px 0;
-  overflow-x: hidden;
+  max-width: 100%;
+  overflow: visible;
+}
+.katex .minner > .mopen .delimsizing,
+.katex .minner > .mclose .delimsizing,
+.katex .minner > .mopen .delimcenter,
+.katex .minner > .mclose .delimcenter {
+  display: inline-block;
+  transform: scaleY(1.3);
+  transform-origin: center;
+}
+.norm-bar {
+  box-sizing: content-box;
+  display: inline-block;
+  width: 0.14em;
+  height: 0.92em;
+  border-left: 0.055em solid currentColor;
+  border-right: 0.055em solid currentColor;
+  vertical-align: -0.12em;
+  margin: 0 0.1em;
+}
+.abs-bar {
+  box-sizing: content-box;
+  display: inline-block;
+  width: 0;
+  height: 0.92em;
+  border-left: 0.055em solid currentColor;
+  vertical-align: -0.12em;
+  margin: 0 0.08em;
+}
+.neq-sign {
+  position: relative;
+  display: inline-block;
+  padding: 0 0.14em;
+  font-style: normal;
+}
+.neq-sign::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 0.1em;
+  width: 0.06em;
+  height: 0.82em;
+  background: currentColor;
+  transform: translateX(-50%) rotate(26deg);
+}
+.math-fallback {
+  color: #b00020;
 }
 </style>
 </head>
@@ -655,6 +872,12 @@ p > em:only-child {
 </div>
 
 <div class="shpory-columns">
+  <div class="shpora-toc">
+    <div class="shpora-toc-title">Список вопросов</div>
+    <ul class="shpora-toc-list">
+      ${compactTocItems}
+    </ul>
+  </div>
   ${articles}
 </div>
 

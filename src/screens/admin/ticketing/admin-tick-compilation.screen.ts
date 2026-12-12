@@ -201,7 +201,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
         `• Студенты с назначенным билетом по предмету: *${eligible.subjectStudentsCount}*\n` +
         `• Пользователи с ролью редактора: *${eligible.editorsCount}*\n` +
         `• Итого уникальных получателей: *${eligible.totalCount}*\n\n` +
-        `Будут отправлены 4 файла (\`conspect.pdf\`, \`conspect.docx\`, \`shpory.pdf\`, \`shpory.docx\`) и сопроводительный текст.`;
+        `Будут отправлены 2 PDF-файла (\`conspect.pdf\`, \`shpory.pdf\`) и сопроводительный текст.`;
 
       if (notice) text += `\n\n${notice}`;
 
@@ -225,9 +225,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
     const outPaths = compilationStorage.getOutputPaths(subjectId);
     const hasReadyOutputs =
       existsSync(outPaths.conspectPdf) &&
-      existsSync(outPaths.conspectDocx) &&
-      existsSync(outPaths.shporyPdf) &&
-      existsSync(outPaths.shporyDocx);
+      existsSync(outPaths.shporyPdf);
 
     let text =
       `📚 *Конвейер сборки: ${escapeMarkdown(overview.subjectName)}*\n\n` +
@@ -249,7 +247,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
       .text('🚀 Собрать Конспект и Шпоры', 'comp:build_all').row();
 
     if (hasReadyOutputs) {
-      kb.text('📥 Скачать готовые PDF и DOCX', 'comp:download_outputs').row()
+      kb.text('📥 Скачать готовые PDF', 'comp:download_outputs').row()
         .text('📨 Разослать конспект и шпоры', 'comp:confirm_broadcast').row();
     }
 
@@ -364,11 +362,9 @@ export class AdminTickCompilationScreen implements BaseScreen {
           const out = await compilationService.compileSubjectOutputs(subjectId);
           await messageManager.sendMediaToOne(bot, ctx.from.id, [
             out.conspectPdf,
-            out.conspectDocx,
             out.shporyPdf,
-            out.shporyDocx,
           ]);
-          ctx.session.meta.notice = `🚀 Сборка завершена (билетов: *${out.includedCount}*)! Все 4 файла отправлены в чат.`;
+          ctx.session.meta.notice = `🚀 Сборка завершена (билетов: *${out.includedCount}*)! PDF-файлы отправлены в чат.`;
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка сборки: ${e.message || e}`;
         }
@@ -380,11 +376,9 @@ export class AdminTickCompilationScreen implements BaseScreen {
           const out = compilationStorage.getOutputPaths(subjectId);
           await messageManager.sendMediaToOne(bot, ctx.from.id, [
             out.conspectPdf,
-            out.conspectDocx,
             out.shporyPdf,
-            out.shporyDocx,
           ]);
-          ctx.session.meta.notice = '✅ Готовые файлы конспекта и шпаргалок отправлены в чат!';
+          ctx.session.meta.notice = '✅ Готовые PDF-файлы конспекта и шпаргалок отправлены в чат!';
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка отправки файлов: ${e.message || e}`;
         }

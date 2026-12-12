@@ -1,4 +1,4 @@
-import { writeFile, mkdir, rm, readFile } from 'node:fs/promises';
+import { writeFile, copyFile, rename, mkdir, rm, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
 import { execFile } from 'node:child_process';
@@ -229,7 +229,43 @@ export class DocumentConverterService {
     const polishedBody = this.beautifyAndFormatMarkdown(bodyMarkdown, input.question);
     const fullMarkdown = `# Билет №${input.ticketNumber}. ${input.question.trim()}\n\n${polishedBody}\n`;
 
+    await this.saveSourcePdf(input.subjectId, input.ticketNumber, input.sourceFilePath, ext).catch((err) => {
+      console.warn(`DocumentConverterService: Не удалось сохранить source_pdf для билета №${input.ticketNumber}:`, err);
+    });
+
     return compilationStorage.writeDraftMarkdown(input.subjectId, input.ticketNumber, fullMarkdown);
+  }
+
+  private async saveSourcePdf(
+    subjectId: number,
+    ticketNumber: number,
+    sourceFilePath: string,
+    ext: string
+  ): Promise<void> {
+    const { baseDir } = compilationStorage.getSubjectDirs(subjectId);
+    const sourcePdfDir = join(baseDir, 'source_pdf');
+    await mkdir(sourcePdfDir, { recursive: true });
+    const outPdfPath = join(sourcePdfDir, `ticket_${ticketNumber}.pdf`);
+
+    if (ext === '.pdf') {
+      await copyFile(sourceFilePath, outPdfPath);
+      return;
+    }
+
+    const sofficeCmd = await this.findLibreOfficeBinary();
+    await execFileAsync(sofficeCmd, [
+      '--headless',
+      '--convert-to',
+      'pdf',
+      '--outdir',
+      sourcePdfDir,
+      sourceFilePath,
+    ]);
+
+    const generatedPath = join(sourcePdfDir, `${basename(sourceFilePath, extname(sourceFilePath))}.pdf`);
+    if (existsSync(generatedPath) && generatedPath !== outPdfPath) {
+      await rename(generatedPath, outPdfPath);
+    }
   }
 
   // =========================================================================

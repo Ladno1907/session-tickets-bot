@@ -352,14 +352,21 @@ export class CompilationService {
   }
 
   /**
-   * Собирает итоговые документы (`conspect.pdf`, `conspect.docx`, `shpory.pdf`, `shpory.docx`)
+   * Собирает итоговые PDF-документы (`conspect.pdf`, `shpory.pdf`)
    * строго из билетов, одобренных администратором (`reviewStatus === 'approved'`).
    */
   public async compileSubjectOutputs(subjectId: number): Promise<BuiltOutputFiles> {
     const subject = await subjectRepository.findById(subjectId);
     if (!subject) throw new Error('Предмет не найден.');
 
-    const manifest = await compilationStorage.loadManifest(subjectId, subject.subjectName);
+    const [manifest, dbTickets, allUsers] = await Promise.all([
+      compilationStorage.loadManifest(subjectId, subject.subjectName),
+      ticketRepository.findBySubjectIdSorted(subjectId),
+      userRepository.findAll(),
+    ]);
+    const usersMap = new Map(allUsers.map((u) => [u.telegramId, u.userName]));
+    const dbTicketsByNum = new Map(dbTickets.map((t) => [t.ticketNumber, t]));
+
     const approvedTickets = Object.values(manifest.tickets)
       .filter(
         (item) =>
@@ -367,10 +374,15 @@ export class CompilationService {
           existsSync(compilationStorage.getDraftMarkdownPath(subjectId, item.ticketNumber))
       )
       .sort((a, b) => a.ticketNumber - b.ticketNumber)
-      .map((item) => ({
-        ticketNumber: item.ticketNumber,
-        question: item.question,
-      }));
+      .map((item) => {
+        const dbTicket = dbTicketsByNum.get(item.ticketNumber);
+        return {
+          ticketNumber: item.ticketNumber,
+          question: item.question,
+          authorName: dbTicket?.studentId ? usersMap.get(dbTicket.studentId) : undefined,
+          editorName: dbTicket?.editorId ? usersMap.get(dbTicket.editorId) : undefined,
+        };
+      });
 
     if (approvedTickets.length === 0) {
       throw new Error(
@@ -433,7 +445,7 @@ export class CompilationService {
   }
 
   /**
-   * Рассылает 4 готовых файла (`conspect.pdf`, `conspect.docx`, `shpory.pdf`, `shpory.docx`)
+   * Рассылает 2 готовых PDF-файла (`conspect.pdf`, `shpory.pdf`)
    * и сопроводительное сообщение целевым получателям предмета.
    */
   public async broadcastSubjectOutputs(
@@ -447,9 +459,7 @@ export class CompilationService {
     const outPaths = compilationStorage.getOutputPaths(subjectId);
     const mediaPaths = [
       outPaths.conspectPdf,
-      outPaths.conspectDocx,
       outPaths.shporyPdf,
-      outPaths.shporyDocx,
     ];
 
     if (mediaPaths.some((p) => !existsSync(p))) {
@@ -468,16 +478,14 @@ export class CompilationService {
 
     const fileNames = [
       `Конспект_${safeSubject}.pdf`,
-      `Конспект_${safeSubject}.docx`,
       `Шпаргалки_${safeSubject}.pdf`,
-      `Шпаргалки_${safeSubject}.docx`,
     ];
 
     const captionText =
       `📚 *Готовые материалы по предмету: ${escapeMarkdown(eligible.subjectName)}*\n\n` +
-      `Вложены итоговые файлы:\n` +
-      `• Конспект (PDF и DOCX)\n` +
-      `• Шпаргалки (PDF и DOCX)`;
+      `Вложены итоговые PDF-файлы:\n` +
+      `• Конспект (PDF)\n` +
+      `• Шпаргалки (PDF)`;
 
     for (const userId of eligible.recipientIds) {
       if (captionText.length <= 1024) {

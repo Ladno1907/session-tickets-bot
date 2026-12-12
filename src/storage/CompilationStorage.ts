@@ -62,16 +62,12 @@ export class CompilationStorage {
 
   public getOutputPaths(subjectId: number): {
     conspectPdf: string;
-    conspectDocx: string;
     shporyPdf: string;
-    shporyDocx: string;
   } {
     const { outputDir } = this.getSubjectDirs(subjectId);
     return {
       conspectPdf: join(outputDir, 'conspect.pdf'),
-      conspectDocx: join(outputDir, 'conspect.docx'),
       shporyPdf: join(outputDir, 'shpory.pdf'),
-      shporyDocx: join(outputDir, 'shpory.docx'),
     };
   }
 
