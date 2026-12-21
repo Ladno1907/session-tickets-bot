@@ -131,10 +131,8 @@ export class DocumentBuilderService {
     // табы в начале строки Markdown считает блоком кода (таб = 4 пробела) —
     // из-за них строки «не форматируются» и выдают «блок шире колонки»;
     // заменяем табы на одиночный пробел до разбора разметки
-    const guarded = mdText
-      .replace(/\r\n/g, '\n')
-      .replace(/\t/g, ' ')
-      .replace(MATH_TOKEN_RE, (match, code?: string, blockTex?: string, inlineTex?: string) => {
+    const normalized = this.normalizeListIndentation(mdText.replace(/\r\n/g, '\n').replace(/\t/g, ' '));
+    const guarded = normalized.replace(MATH_TOKEN_RE, (match, code?: string, blockTex?: string, inlineTex?: string) => {
       if (code !== undefined || match === '\\$') return match;
       return blockTex !== undefined ? stash(blockTex, true) : stash(inlineTex!, false);
     });
@@ -167,6 +165,93 @@ export class DocumentBuilderService {
   // =========================================================================
   // СБОРКА HTML ДВУХ ДОКУМЕНТОВ
   // =========================================================================
+
+  /**
+   * Выравнивает отступы строк по активному списку.
+   *
+   * В черновиках продолжение пункта списка и его выносная формула часто стоят
+   * на «чужом» отступе (формула — вообще на нулевом). По CommonMark такая строка
+   * закрывает список, и текст выпадает из пункта. Здесь мы отслеживаем открытые
+   * пункты (стек вложенности по колонкам) и придаём строкам-продолжениям и
+   * формулам отступ колонки содержимого их пункта — список остаётся открытым,
+   * и markdown-it сам кладёт всё внутрь `<li>`.
+   */
+  private normalizeListIndentation(mdText: string): string {
+    const lines = mdText.split('\n');
+    const outLines: string[] = [];
+    // стек открытых пунктов списка: колонка, с которой начинается содержимое пункта
+    const stack: number[] = [];
+    let inFence = false;
+    let inDisplayMath = false;
+
+    for (const raw of lines) {
+      const trimmed = raw.trim();
+      const indent = raw.length - raw.trimStart().length;
+
+      // fenced-код переносим как есть — его отступы трогать нельзя
+      if (inFence) {
+        outLines.push(raw);
+        if (trimmed.startsWith('```')) inFence = false;
+        continue;
+      }
+      if (trimmed.startsWith('```')) {
+        inFence = true;
+        outLines.push(raw);
+        continue;
+      }
+
+      // строки внутри многострочного $$ ... $$ — принадлежат активному пункту
+      if (inDisplayMath) {
+        const col = stack.length > 0 ? stack[stack.length - 1]! : 0;
+        outLines.push(col > 0 ? `${' '.repeat(col)}${trimmed}` : raw);
+        if (trimmed.includes('$$')) inDisplayMath = false;
+        continue;
+      }
+
+      if (!trimmed) {
+        outLines.push(raw);
+        continue;
+      }
+
+      // пункт списка: отматываем стек до его уровня и открываем его пункт
+      const markerMatch = trimmed.match(/^([-*+]|\d{1,2}[.)])(\s|$)/);
+      if (markerMatch) {
+        while (stack.length > 0 && stack[stack.length - 1]! > indent) stack.pop();
+        stack.push(indent + markerMatch[0]!.length);
+        outLines.push(raw);
+        continue;
+      }
+
+      // выносная формула: однострочная $$...$$ или открытие многострочного блока
+      if (trimmed.startsWith('$$')) {
+        const col = stack.length > 0 ? stack[stack.length - 1]! : 0;
+        outLines.push(col > 0 ? `${' '.repeat(col)}${trimmed}` : raw);
+        // вторая пара $$ не в начале строки — формула продолжается на следующих строках
+        if (trimmed.indexOf('$$', 2) === -1) inDisplayMath = true;
+        continue;
+      }
+
+      // структурные корневые блоки закрывают список (заголовки, цитаты, картинки, таблицы)
+      if (/^(#{1,6}\s|>|!\[|\||(-{3,}|\*{3,}|_{3,})\s*$)/.test(trimmed)) {
+        stack.length = 0;
+        outLines.push(raw);
+        continue;
+      }
+
+      // обычный текст на нулевом отступе — корневой абзац, список закрыт
+      if (indent === 0) {
+        stack.length = 0;
+        outLines.push(raw);
+        continue;
+      }
+
+      // строка-продолжение с отступом — тянем к содержимому активного пункта
+      const col = stack.length > 0 ? stack[stack.length - 1]! : 0;
+      outLines.push(col > 0 ? `${' '.repeat(col)}${trimmed}` : raw);
+    }
+
+    return outLines.join('\n');
+  }
 
   public async buildSubjectHtmlPair(input: BuildHtmlInput): Promise<BuiltHtmlPair> {
     const { draftsDir } = compilationStorage.getSubjectDirs(input.subjectId);
