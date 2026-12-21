@@ -298,7 +298,9 @@ export function runPdfLayout(input: PdfLayoutInput): PdfLayoutReport {
   };
 
   const unsplit = (head: HTMLElement, el: HTMLElement) => {
-    while (head.firstChild) el.insertBefore(head.firstChild, el.firstChild);
+    // переносим с конца: вставка каждого `lastChild` перед `el.firstChild` сохраняет порядок
+    // (перенос `firstChild` разворачивал детей «головы» задом наперёд и перемешивал абзац)
+    while (head.lastChild) el.insertBefore(head.lastChild, el.firstChild);
     head.remove();
     el.classList.remove('flow-split-tail');
   };
@@ -327,7 +329,20 @@ export function runPdfLayout(input: PdfLayoutInput): PdfLayoutReport {
         shrinkStep(el);
         guard++;
       }
-      if (guard >= 12) note(currentPage(), `блок шире колонки: «${label(el)}»`);
+      if (guard >= 12) {
+        // уменьшением не влезает — вписываем в колонку переносом, а не оставляем вылезающим за край
+        if (tagOf(el) === 'table') {
+          el.style.tableLayout = 'fixed';
+          el.style.width = '100%';
+          el.style.wordBreak = 'break-word';
+        } else {
+          el.style.whiteSpace = 'pre-wrap';
+          el.style.wordBreak = 'break-word';
+        }
+        if (el.scrollWidth > el.clientWidth + 1 || el.getBoundingClientRect().right > right + 1) {
+          note(currentPage(), `блок шире колонки: «${label(el)}»`);
+        }
+      }
     }
   };
 

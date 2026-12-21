@@ -121,7 +121,13 @@ export class DocumentBuilderService {
     const math: { tex: string; display: boolean }[] = [];
     const stash = (tex: string, display: boolean): string => `@@MATH${math.push({ tex: tex.trim(), display }) - 1}@@`;
 
-    const guarded = mdText.replace(/\r\n/g, '\n').replace(MATH_TOKEN_RE, (match, code?: string, blockTex?: string, inlineTex?: string) => {
+    // табы в начале строки Markdown считает блоком кода (таб = 4 пробела) —
+    // из-за них строки «не форматируются» и выдают «блок шире колонки»;
+    // заменяем табы на одиночный пробел до разбора разметки
+    const guarded = mdText
+      .replace(/\r\n/g, '\n')
+      .replace(/\t/g, ' ')
+      .replace(MATH_TOKEN_RE, (match, code?: string, blockTex?: string, inlineTex?: string) => {
       if (code !== undefined || match === '\\$') return match;
       return blockTex !== undefined ? stash(blockTex, true) : stash(inlineTex!, false);
     });
