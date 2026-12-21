@@ -1,7 +1,8 @@
 import { writeFile, copyFile, rename, mkdir, rm, readFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
 import { createRequire } from 'node:module';
 import mammoth from 'mammoth';
@@ -229,8 +230,8 @@ export class DocumentConverterService {
     const polishedBody = this.beautifyAndFormatMarkdown(bodyMarkdown, input.question);
     const fullMarkdown = `# Билет №${input.ticketNumber}. ${input.question.trim()}\n\n${polishedBody}\n`;
 
-    await this.saveSourcePdf(input.subjectId, input.ticketNumber, input.sourceFilePath, ext).catch((err) => {
-      console.warn(`DocumentConverterService: Не удалось сохранить source_pdf для билета №${input.ticketNumber}:`, err);
+    await this.saveSourcePdf(input.subjectId, input.ticketNumber, input.sourceFilePath, ext).catch((err: any) => {
+      console.warn(`source_pdf №${input.ticketNumber}: ${err?.message || err}`);
     });
 
     return compilationStorage.writeDraftMarkdown(input.subjectId, input.ticketNumber, fullMarkdown);
@@ -252,15 +253,7 @@ export class DocumentConverterService {
       return;
     }
 
-    const sofficeCmd = await this.findLibreOfficeBinary();
-    await execFileAsync(sofficeCmd, [
-      '--headless',
-      '--convert-to',
-      'pdf',
-      '--outdir',
-      sourcePdfDir,
-      sourceFilePath,
-    ]);
+    await this.runLibreOffice('pdf', sourcePdfDir, sourceFilePath);
 
     const generatedPath = join(sourcePdfDir, `${basename(sourceFilePath, extname(sourceFilePath))}.pdf`);
     if (existsSync(generatedPath) && generatedPath !== outPdfPath) {
@@ -788,15 +781,7 @@ export class DocumentConverterService {
       const outPath = join(tempDir, 'formula.png');
 
       await writeFile(inPath, buffer);
-      const sofficeCmd = await this.findLibreOfficeBinary();
-      await execFileAsync(sofficeCmd, [
-        '--headless',
-        '--convert-to',
-        'png',
-        '--outdir',
-        tempDir,
-        inPath,
-      ]);
+      await this.runLibreOffice('png', tempDir, inPath);
 
       if (existsSync(outPath)) {
         const rawPng = await readFile(outPath);
@@ -825,15 +810,7 @@ export class DocumentConverterService {
     await mkdir(tempDir, { recursive: true });
 
     try {
-      const sofficeCmd = await this.findLibreOfficeBinary();
-      await execFileAsync(sofficeCmd, [
-        '--headless',
-        '--convert-to',
-        'docx',
-        '--outdir',
-        tempDir,
-        filePath,
-      ]);
+      await this.runLibreOffice('docx', tempDir, filePath);
 
       const convertedName = `${basename(filePath, extname(filePath))}.docx`;
       const convertedPath = join(tempDir, convertedName);
@@ -848,19 +825,74 @@ export class DocumentConverterService {
     }
   }
 
+  private async runLibreOffice(
+    convertTo: 'pdf' | 'png' | 'docx',
+    outDir: string,
+    inputPath: string
+  ): Promise<void> {
+    const sofficeCmd = await this.findLibreOfficeBinary();
+    const profileDir = join(tmpdir(), `stb_lo_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`);
+    await mkdir(profileDir, { recursive: true });
+    const profileUrl = encodeURI(`file:///${profileDir.replace(/\\/g, '/')}`);
+
+    const args = [
+      `-env:UserInstallation=${profileUrl}`,
+      '--headless',
+      '--norestore',
+      '--nofirststartwizard',
+      '--convert-to',
+      convertTo,
+      '--outdir',
+      outDir,
+      inputPath,
+    ];
+
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const child = spawn(sofficeCmd, args, {
+          stdio: 'ignore',
+          windowsHide: true,
+        });
+
+        const timer = setTimeout(() => {
+          child.kill();
+          reject(new Error(`LibreOffice timeout (${convertTo})`));
+        }, 25000);
+
+        child.on('error', (err) => {
+          clearTimeout(timer);
+          reject(err);
+        });
+
+        child.on('close', (code) => {
+          clearTimeout(timer);
+          if (code === 0) resolve();
+          else reject(new Error(`LibreOffice exit code ${code}`));
+        });
+      });
+    } finally {
+      setTimeout(() => {
+        rm(profileDir, { recursive: true, force: true }).catch(() => {});
+      }, 1500);
+    }
+  }
+
   private async findLibreOfficeBinary(): Promise<string> {
     const candidates =
       process.platform === 'win32'
         ? [
+            'soffice.com',
             'soffice',
+            'C:\\Program Files\\LibreOffice\\program\\soffice.com',
             'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
+            'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.com',
             'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
           ]
         : ['soffice', 'libreoffice'];
 
     for (const cmd of candidates) {
       try {
-        await execFileAsync(cmd, ['--version']);
+        await execFileAsync(cmd, ['--version'], { timeout: 10000, windowsHide: true });
         return cmd;
       } catch {}
     }
