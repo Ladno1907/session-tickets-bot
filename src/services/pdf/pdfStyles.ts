@@ -229,8 +229,10 @@ export const SHPORY_PDF_CSS = `
   width: 66.6667mm;
   padding: 0 2.4mm;
   font-size: 6.8pt;
-  line-height: 1.18;
+  line-height: 1.12;
 }
+/* выносные формулы в шпорах прижимаем: у строк с формулами высота и так больше текстовой */
+.doc-shpory mjx-container[display="true"] { margin: 0.2em 0 0.26em; }
 
 .sheet-head {
   display: flex;
@@ -286,7 +288,7 @@ export const SHPORY_PDF_CSS = `
   font-size: calc(1.088em * var(--squeeze, 1));
   font-weight: bold;
   line-height: 1.2;
-  margin: 2.6mm 0 1.2mm;
+  margin: 2.1mm 0 1mm;
   padding-bottom: 0.8mm;
   border-bottom: 0.5pt solid #000;
 }
@@ -303,31 +305,31 @@ h2, h3, h4, h5, h6 {
   font-size: calc(1.044em * var(--squeeze, 1));
   font-weight: bold;
   line-height: 1.2;
-  margin: 1.5mm 0 0.5mm;
+  margin: 1.2mm 0 0.4mm;
 }
 
-p { margin: 0 0 0.9mm; text-align: justify; hyphens: auto; }
-ul, ol { margin: 0 0 1.1mm; padding-left: 3.7mm; }
-li { margin: 0 0 0.4mm; text-align: justify; hyphens: auto; }
-li > ul, li > ol { margin: 0.5mm 0 0.3mm; }
+p { margin: 0 0 0.7mm; text-align: justify; hyphens: auto; }
+ul, ol { margin: 0 0 0.9mm; padding-left: 3.7mm; }
+li { margin: 0 0 0.3mm; text-align: justify; hyphens: auto; }
+li > ul, li > ol { margin: 0.4mm 0 0.25mm; }
 
 blockquote {
-  margin: 1.2mm 0;
+  margin: 1.1mm 0;
   padding: 0.4mm 2mm;
   border-left: 1pt solid #000;
 }
-hr { border: 0; border-top: 0.4pt solid #777; margin: 1.4mm 0; }
+hr { border: 0; border-top: 0.4pt solid #777; margin: 1.2mm 0; }
 
 table {
   width: 100%;
   border-collapse: collapse;
-  margin: 1.1mm 0 1.5mm;
+  margin: 1mm 0 1.3mm;
   font-size: calc(0.91em * var(--squeeze, 1));
-  line-height: 1.22;
+  line-height: 1.16;
 }
 th, td {
   border: 0.4pt solid #000;
-  padding: 0.5mm 0.9mm;
+  padding: 0.4mm 0.8mm;
   vertical-align: middle;
   text-align: left;
   hyphens: auto;
@@ -335,15 +337,21 @@ th, td {
 th { font-weight: bold; }
 /* в таблицах текст мельче — формулы слегка увеличиваем, чтобы дроби остались читаемыми */
 .doc-shpory table mjx-container { font-size: 112%; }
+/* картинки дожатого билета (--squeeze) ужимаются вместе с текстом: без этого
+   билет с крупными графиками не влезает в полосу даже при мелком кегле */
+.doc-shpory .flow > * img {
+  width: auto;
+  max-width: calc(100% * var(--squeeze, 1));
+}
 
 img {
   display: block;
   max-width: 100%;
   max-height: 92mm;
   height: auto;
-  margin: 1.3mm auto;
+  margin: 1mm auto;
 }
-p > img:only-child { margin-top: 1mm; margin-bottom: 1mm; }
+p > img:only-child { margin-top: 0.8mm; margin-bottom: 0.8mm; }
 .caption {
   text-align: center;
   font-style: italic;

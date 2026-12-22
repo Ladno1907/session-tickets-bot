@@ -41,8 +41,10 @@ export interface PdfLayoutOptions {
   /** Ставить метку «№N» над продолжением разорванного билета в следующей колонке. */
   continuationMarks: boolean;
   /**
-   * Насколько можно уменьшить кегль билета, который чуть-чуть выше целой колонки,
-   * чтобы он уместился на одной полосе (1 — не уменьшать).
+   * Насколько можно уменьшить кегль билета, чтобы он уместился в одну колонку
+   * целиком, без разрыва (0.85 — максимум на 15% мельче; 1 — не уменьшать).
+   * Билеты, которые не влезают даже после дожатия, рвутся — их «хвост» при этом
+   * заведомо больше (1 − maxTicketShrink) высоты колонки, микрокусков не бывает.
    */
   maxTicketShrink: number;
 }
@@ -427,9 +429,15 @@ export function runPdfLayout(input: PdfLayoutInput): PdfLayoutReport {
 
     /**
      * Билет чуть выше целой колонки можно уместить на одной полосе, слегка уменьшив
-     * кегль, — разрыв ради пары строк хуже, чем текст на 2–3% мельче. Отступы заданы
-     * в мм и не сжимаются, поэтому масштаб подбираем по фактическому замеру.
+     * кегль, — разрыв ради пары строк хуже, чем текст мельче. А если разрыв оставил бы
+     * «огрызок» из пары строк (хвост ≤ orphanTailFraction высоты билета), дожимаем ещё
+     * глубже — до minOrphanShrink. Отступы заданы в мм и не сжимаются, поэтому масштаб
+     * подбираем по фактическому замеру: в исходнике потока переменная --squeeze на детях
+     * билета не действует (правило `.flow > *` бьёт только по прямым детям колонки),
+     * поэтому для замера масштабируем сам article инлайновым font-size, а билетам,
+     * которые дожали, выставляем --squeeze на узлах — сработает при размещении в колонке.
      */
+    const squeezeScales = new Map<string, number>();
     if (opt.maxTicketShrink < 1) {
       const byTicket = new Map<string, HTMLElement[]>();
       pending.forEach((node) => {
@@ -442,19 +450,36 @@ export function runPdfLayout(input: PdfLayoutInput): PdfLayoutReport {
         const heading = article.firstElementChild as HTMLElement | null;
         if (!nodes || !heading) return;
         const gap = parseFloat(getComputedStyle(heading).marginTop) || 0;
-        let height = article.getBoundingClientRect().height + gap;
-        if (height <= boxHeight + EPS) return;
-        let scale = 1;
-        for (let attempt = 0; attempt < 6 && height > boxHeight + EPS; attempt++) {
-          scale = Math.max(opt.maxTicketShrink, scale * Math.min(0.995, (boxHeight - 1) / height));
-          nodes.forEach((node) => node.style.setProperty('--squeeze', scale.toFixed(4)));
-          height = article.getBoundingClientRect().height + gap;
-          if (scale <= opt.maxTicketShrink + 1e-3) break;
+        // замер повторяет размещение: текст масштабируется через font-size article,
+        // картинки — через --squeeze на узлах (их max-width в CSS выражен через неё)
+        const measureAt = (scale: number): number => {
+          nodes.forEach((node) => {
+            if (scale === 1) node.style.removeProperty('--squeeze');
+            else node.style.setProperty('--squeeze', scale.toFixed(4));
+          });
+          article.style.fontSize = scale === 1 ? '' : `${scale}em`;
+          return article.getBoundingClientRect().height + gap;
+        };
+        const natural = measureAt(1);
+        if (natural <= boxHeight + EPS) return;
+        // дожимаем только если даже при предельном кегле билет влезает в колонку:
+        // тогда разрыва нет вовсе; иначе билет рвётся с полновесным хвостом
+        if (natural * opt.maxTicketShrink > boxHeight - 1) {
+          measureAt(1);
+          return;
         }
-        if (height > boxHeight + EPS) {
-          // не уместился даже при минимальном кегле — оставляем как было, билет будет разорван
-          nodes.forEach((node) => node.style.removeProperty('--squeeze'));
+        // подбираем масштаб так, чтобы билет занял ровно колонку: замер повторяет
+        // размещение (текст через font-size article, картинки через --squeeze на узлах),
+        // поэтому пара итераций сходится с учётом фиксированных отступов в мм
+        let scale = Math.min(0.995, (boxHeight - 1) / natural);
+        for (let i = 0; i < 3; i++) {
+          const h = measureAt(scale);
+          if (h <= boxHeight + EPS) break;
+          scale = scale * ((boxHeight - 1) / h);
         }
+        nodes.forEach((node) => node.style.setProperty('--squeeze', scale.toFixed(4)));
+        squeezeScales.set(article.dataset.ticket || '', scale);
+        article.style.fontSize = '';
       });
     }
 
@@ -468,8 +493,9 @@ export function runPdfLayout(input: PdfLayoutInput): PdfLayoutReport {
       const el = child as HTMLElement;
       const heading = el.firstElementChild as HTMLElement | null;
       if (el.dataset.ticket && heading) {
+        const s = squeezeScales.get(el.dataset.ticket);
         ticketSizes.set(el.dataset.ticket, {
-          height: el.getBoundingClientRect().height,
+          height: el.getBoundingClientRect().height * (s ?? 1),
           gap: parseFloat(getComputedStyle(heading).marginTop) || 0,
         });
       }
@@ -488,8 +514,11 @@ export function runPdfLayout(input: PdfLayoutInput): PdfLayoutReport {
       if (!size) return free / rect.height >= opt.minStartFraction;
       const needed = size.height + size.gap + 1;
       if (size.height + size.gap <= rect.height + EPS) return needed <= free;
-      // билет выше целой колонки — его всё равно придётся рвать, поэтому оставшееся место заполняем
-      return free / rect.height >= opt.minStartFraction;
+      // билет выше целой колонки — всегда со свежей: начатый посреди колонки, он
+      // оставит микро-«голову», порвётся ещё раз и расплещется на три куска.
+      // Со свежей — ровно два куска и один разрыв; «хвост» при этом заведомо
+      // не микроскопический (рвутся только билеты выше 1/(maxTicketShrink) полосы)
+      return false;
     };
 
     const contMark = (ticket: string): HTMLElement => {

@@ -88,13 +88,16 @@ const CONSPECT_LAYOUT = {
   continuationMarks: false,
   maxTicketShrink: 1,
 };
-// Шпоры режутся на полосы: билет, который чуть выше полосы, чуть ужимаем, но не рвём.
+// Шпоры режутся на полосы: разрывов и длины билетов — минимум.
+// maxTicketShrink 0.85: билет, которому до целой полосы не хватило ≤15% высоты,
+// дожимается на 5–15% и помещается целиком, без разрыва. Кто не влез даже так —
+// рвётся, причём начинается со свежей полосы, чтобы не расплёскиваться на три куска.
 const SHPORY_LAYOUT = {
   minGlueLines: 3,
   minTailLines: 2,
   minStartFraction: 0.1,
   continuationMarks: true,
-  maxTicketShrink: 0.9,
+  maxTicketShrink: 0.85,
 };
 
 /**
