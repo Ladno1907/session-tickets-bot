@@ -514,7 +514,11 @@ export function runPdfLayout(input: PdfLayoutInput): PdfLayoutReport {
         !lead.hasAttribute('data-flow-start') &&
         !lead.classList.contains('flow-cont')
       ) {
-        nodes.unshift(contMark(lead.dataset.ticket));
+        // если метка этого же билета ещё не размещена и уже стоит в очереди — не дублируем
+        const pendingLead = pending[0];
+        const alreadyPending =
+          pendingLead && pendingLead.classList.contains('flow-cont') && pendingLead.dataset.ticket === lead.dataset.ticket;
+        if (!alreadyPending) nodes.unshift(contMark(lead.dataset.ticket));
       }
       pending.unshift(...nodes);
     };
@@ -525,6 +529,10 @@ export function runPdfLayout(input: PdfLayoutInput): PdfLayoutReport {
 
     const accept = (node: HTMLElement, closeAfter = false): PlaceResult => {
       fitWidth(node, box!);
+      // метка-продолжение размещена: снимаем её с кэша, чтобы при следующем
+      // разрыве билета создалась НОВАЯ метка, а не переезд этой же (иначе
+      // appendChild перетащит её из предыдущей колонки, и там она пропадёт)
+      if (node.classList.contains('flow-cont')) contMarks.delete(node.dataset.ticket!);
       lastPlaced = node;
       if (closeAfter) box = null;
       return 'ok';
