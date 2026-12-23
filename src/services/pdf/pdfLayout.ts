@@ -638,13 +638,16 @@ export function runPdfLayout(input: PdfLayoutInput): PdfLayoutReport {
       let items = listItems(node);
       let k = items.findIndex((li) => bottom(li) > limit + EPS);
       if (k <= 0) return moveOut(node);
-      // следующий пункт пробуем порвать по строкам, чтобы не оставлять дыру
+      // следующий пункт пробуем порвать по строкам, чтобы не оставлять дыру.
+      // ВАЖНО: splitByLines мутирует дерево — items[k] становится «хвостом», а
+      // «голова» — новый элемент; поэтому в голову списка берём ПЕРВЫЕ k детей
+      // узла (они и есть li1…li(k-1) + голова разорванного пункта), а не устаревшие ссылки
       if (k < items.length && !isSolid(items[k])) {
         if (splitByLines(items[k], limit, 2, opt.minTailLines)) k++;
       }
       const head = node.cloneNode(false) as HTMLElement;
       head.removeAttribute('id');
-      const moved = items.slice(0, k);
+      const moved = Array.from(node.children).slice(0, k).filter((c) => c.tagName === 'LI');
       for (const li of moved) head.appendChild(li);
       if (node.tagName === 'OL') {
         const base = parseInt(node.getAttribute('start') || '1', 10);
