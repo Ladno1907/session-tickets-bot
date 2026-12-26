@@ -1,10 +1,13 @@
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { bot } from '../bot.js';
 import { messageManager } from '../managers/MessageManager.js';
+import { db } from '../database/client.js';
 import { TicketStatus } from '../types/entities.js';
 import { subjectRepository } from '../database/repositories/SubjectRepo.js';
 import { ticketRepository } from '../database/repositories/TicketRepo.js';
 import { userRepository } from '../database/repositories/UserRepo.js';
+import { ticketSheetRepository } from '../database/sheetRepositories/TicketSheetRepository.js';
 import { ticketFileStorage } from '../storage/TicketFileStorage.js';
 import {
   compilationStorage,
@@ -16,6 +19,12 @@ import { chiefEditorService } from './ChiefEditorService.js';
 import { documentConverterService } from './DocumentConverterService.js';
 import { documentBuilderService, type BuiltOutputFiles } from './DocumentBuilderService.js';
 
+export type CompilationProgressCallback = (
+  current: number,
+  total: number,
+  label: string
+) => Promise<void>;
+
 export interface SubjectCompilationOverview {
   subjectId: number;
   subjectName: string;
@@ -24,12 +33,14 @@ export interface SubjectCompilationOverview {
   convertedCount: number;
   adminApprovedCount: number;
   draftPendingCount: number;
+  shortVersionsCount: number;
   tickets: {
     ticketId: number;
     ticketNumber: number;
     question: string;
     editorStatus: TicketStatus | null | undefined;
     hasSourceFile: boolean;
+    hasShortVersion: boolean;
     manifestItem?: CompiledTicketManifestItem;
   }[];
 }
@@ -41,15 +52,7 @@ export interface BatchConvertResult {
   errors: { ticketNumber: number; error: string }[];
 }
 
-/**
- * Сервис оркестрации конвейера подготовки конспекта и шпаргалок:
- * массовая и точечная конвертация в `.md`, версионирование черновиков,
- * защита одобренных админом билетов и финальная сборка PDF/DOCX.
- */
 export class CompilationService {
-  /**
-   * Возвращает полную сводку по предмету: статусы всех билетов в БД и в манифесте черновиков.
-   */
   public async getSubjectOverview(subjectId: number): Promise<SubjectCompilationOverview> {
     const subject = await subjectRepository.findById(subjectId);
     if (!subject) {
@@ -63,6 +66,7 @@ export class CompilationService {
     let convertedCount = 0;
     let adminApprovedCount = 0;
     let draftPendingCount = 0;
+    let shortVersionsCount = 0;
 
     const items = dbTickets.map((t) => {
       if (t.status === TicketStatus.APPROVED) {
@@ -77,10 +81,16 @@ export class CompilationService {
           )
       );
 
+      const hasShortVersion = compilationStorage.hasShortMarkdown(subjectId, t.ticketNumber);
+      if (hasShortVersion) {
+        shortVersionsCount++;
+      }
+
       const mItem = manifest.tickets[t.ticketNumber];
       const mdExists = existsSync(compilationStorage.getDraftMarkdownPath(subjectId, t.ticketNumber));
 
       if (mItem && mdExists) {
+        mItem.hasShortVersion = hasShortVersion;
         convertedCount++;
         if (mItem.reviewStatus === 'approved') {
           adminApprovedCount++;
@@ -95,6 +105,7 @@ export class CompilationService {
         question: t.question,
         editorStatus: t.status,
         hasSourceFile,
+        hasShortVersion,
         manifestItem: mItem && mdExists ? mItem : undefined,
       };
     });
@@ -107,23 +118,26 @@ export class CompilationService {
       convertedCount,
       adminApprovedCount,
       draftPendingCount,
+      shortVersionsCount,
       tickets: items,
     };
   }
 
-  /**
-   * Массово конвертирует в `.md` все билеты предмета, одобренные редакторами (`APPROVED`).
-   * **Важно:** билеты, которые уже одобрены админом (`reviewStatus === 'approved'`),
-   * НЕ перезаписываются и не теряют одобрение.
-   */
-  public async convertApprovedTicketsForSubject(subjectId: number): Promise<BatchConvertResult> {
+  public async convertApprovedTicketsForSubject(
+    subjectId: number,
+    onProgress?: CompilationProgressCallback
+  ): Promise<BatchConvertResult> {
     const subject = await subjectRepository.findById(subjectId);
     if (!subject) {
       throw new Error(`Предмет с ID ${subjectId} не найден.`);
     }
 
-    const manifest = await compilationStorage.loadManifest(subjectId, subject.subjectName);
-    const dbTickets = await ticketRepository.findBySubjectIdSorted(subjectId);
+    const [manifest, dbTickets, allUsers] = await Promise.all([
+      compilationStorage.loadManifest(subjectId, subject.subjectName),
+      ticketRepository.findBySubjectIdSorted(subjectId),
+      userRepository.findAll(),
+    ]);
+    const usersMap = new Map(allUsers.map((u) => [u.telegramId, u.userName]));
 
     const result: BatchConvertResult = {
       converted: [],
@@ -132,13 +146,18 @@ export class CompilationService {
       errors: [],
     };
 
-    for (const t of dbTickets) {
-      if (t.status !== TicketStatus.APPROVED) continue;
+    const approvedList = dbTickets.filter((t) => t.status === TicketStatus.APPROVED);
+    const total = approvedList.length;
+
+    for (let idx = 0; idx < total; idx++) {
+      const t = approvedList[idx]!;
+      if (onProgress) {
+        await onProgress(idx + 1, total, `Билет №${t.ticketNumber}`);
+      }
 
       const existing = manifest.tickets[t.ticketNumber];
       const mdExists = existsSync(compilationStorage.getDraftMarkdownPath(subjectId, t.ticketNumber));
 
-      // Защита одобренных админом черновиков
       if (existing && mdExists && existing.reviewStatus === 'approved') {
         result.skippedAdminApproved.push(t.ticketNumber);
         continue;
@@ -168,6 +187,8 @@ export class CompilationService {
           question: t.question,
           sourceFilePath: sourcePath,
           sourceExtension: t.fileExtension,
+          authorName: t.studentId ? usersMap.get(t.studentId) : undefined,
+          editorName: t.editorId ? usersMap.get(t.editorId) : undefined,
         });
 
         const nextDraftVersion = (existing?.draftVersion ?? 0) + 1;
@@ -178,6 +199,7 @@ export class CompilationService {
           sourceExtension: t.fileExtension,
           sourceFileVersion: t.fileVersion,
           draftVersion: nextDraftVersion,
+          hasShortVersion: compilationStorage.hasShortMarkdown(subjectId, t.ticketNumber),
           reviewStatus: 'draft',
           convertedAt: new Date().toISOString(),
         };
@@ -195,10 +217,6 @@ export class CompilationService {
     return result;
   }
 
-  /**
-   * Принудительно переконвертирует один конкретный билет из исходника в `.md`:
-   * снимает флаг одобрения админа (`reviewStatus = 'draft'`) и увеличивает версию черновика `draftVersion`.
-   */
   public async reconvertSingleTicket(
     subjectId: number,
     ticketNumber: number
@@ -228,12 +246,19 @@ export class CompilationService {
       throw new Error(`Исходный файл билета №${ticketNumber} не найден на диске.`);
     }
 
+    const [authorUser, editorUser] = await Promise.all([
+      ticket.studentId ? userRepository.findById(ticket.studentId) : Promise.resolve(undefined),
+      ticket.editorId ? userRepository.findById(ticket.editorId) : Promise.resolve(undefined),
+    ]);
+
     await documentConverterService.convertToDraftMarkdown({
       subjectId,
       ticketNumber: ticket.ticketNumber,
       question: ticket.question,
       sourceFilePath: sourcePath,
       sourceExtension: ticket.fileExtension,
+      authorName: authorUser?.userName,
+      editorName: editorUser?.userName,
     });
 
     const manifest = await compilationStorage.loadManifest(subjectId, subject.subjectName);
@@ -247,6 +272,7 @@ export class CompilationService {
       sourceExtension: ticket.fileExtension,
       sourceFileVersion: ticket.fileVersion,
       draftVersion: nextDraftVersion,
+      hasShortVersion: compilationStorage.hasShortMarkdown(subjectId, ticketNumber),
       reviewStatus: 'draft',
       convertedAt: new Date().toISOString(),
     };
@@ -257,9 +283,6 @@ export class CompilationService {
     return updatedItem;
   }
 
-  /**
-   * Переключает статус проверки черновика админом (`draft` <-> `approved`) для одного билета.
-   */
   public async setTicketReviewStatus(
     subjectId: number,
     ticketNumber: number,
@@ -275,14 +298,12 @@ export class CompilationService {
     }
 
     item.reviewStatus = status;
+    item.hasShortVersion = compilationStorage.hasShortMarkdown(subjectId, ticketNumber);
     item.editedAt = new Date().toISOString();
     await compilationStorage.saveManifest(manifest);
     return item;
   }
 
-  /**
-   * Массово одобряет все существующие черновики `.md` по предмету.
-   */
   public async approveAllDraftsForSubject(subjectId: number): Promise<number> {
     const subject = await subjectRepository.findById(subjectId);
     if (!subject) throw new Error('Предмет не найден.');
@@ -295,6 +316,7 @@ export class CompilationService {
       if (!existsSync(compilationStorage.getDraftMarkdownPath(subjectId, ticketNum))) continue;
       if (item.reviewStatus !== 'approved') {
         item.reviewStatus = 'approved';
+        item.hasShortVersion = compilationStorage.hasShortMarkdown(subjectId, ticketNum);
         item.editedAt = new Date().toISOString();
         approvedCount++;
       }
@@ -304,34 +326,44 @@ export class CompilationService {
     return approvedCount;
   }
 
-  /**
-   * Упаковывает все черновики `.md` и картинки предмета в ZIP-архив для вычитки.
-   */
   public async exportDraftsZip(subjectId: number): Promise<string> {
     const subject = await subjectRepository.findById(subjectId);
     if (!subject) throw new Error('Предмет не найден.');
 
+    const dbTickets = await ticketRepository.findBySubjectIdSorted(subjectId);
+    const allUsers = await userRepository.findAll();
+    const usersMap = new Map(allUsers.map((u) => [u.telegramId, u.userName]));
+
+    await compilationStorage.writeQuestionsMarkdown(
+      subjectId,
+      subject.subjectName,
+      dbTickets.map((t) => ({
+        ticketNumber: t.ticketNumber,
+        question: t.question,
+        studentName: t.studentId ? usersMap.get(t.studentId) : undefined,
+        editorName: t.editorId ? usersMap.get(t.editorId) : undefined,
+      }))
+    );
+
     return compilationStorage.createDraftsZip(subjectId, subject.subjectName);
   }
 
-  /**
-   * Импортирует проверенный ZIP-архив с `.md` файлами: обновляет файлы на диске,
-   * повышает `draftVersion` и ставит обновлённым билетам статус `approved`.
-   */
   public async importVerifiedDraftsZip(
     subjectId: number,
     zipFilePath: string
-  ): Promise<{ updatedNumbers: number[]; manifest: SubjectCompilationManifest }> {
+  ): Promise<{ updatedNumbers: number[]; updatedShortNumbers: number[]; manifest: SubjectCompilationManifest }> {
     const subject = await subjectRepository.findById(subjectId);
     if (!subject) throw new Error('Предмет не найден.');
 
-    const updatedNumbers = await compilationStorage.importDraftsZip(subjectId, zipFilePath);
+    const imported = await compilationStorage.importDraftsZip(subjectId, zipFilePath);
     const manifest = await compilationStorage.loadManifest(subjectId, subject.subjectName);
     const dbTickets = await ticketRepository.findBySubjectIdSorted(subjectId);
     const dbMap = new Map(dbTickets.map((t) => [t.ticketNumber, t]));
     const nowIso = new Date().toISOString();
 
-    for (const ticketNum of updatedNumbers) {
+    const allTouched = Array.from(new Set([...imported.updatedFull, ...imported.updatedShort])).sort((a, b) => a - b);
+
+    for (const ticketNum of allTouched) {
       const prev = manifest.tickets[ticketNum];
       const dbTicket = dbMap.get(ticketNum);
       manifest.tickets[ticketNum] = {
@@ -341,6 +373,7 @@ export class CompilationService {
         sourceExtension: prev?.sourceExtension ?? dbTicket?.fileExtension ?? '.md',
         sourceFileVersion: prev?.sourceFileVersion ?? dbTicket?.fileVersion ?? 1,
         draftVersion: (prev?.draftVersion ?? 0) + 1,
+        hasShortVersion: compilationStorage.hasShortMarkdown(subjectId, ticketNum),
         reviewStatus: 'approved',
         convertedAt: prev?.convertedAt ?? nowIso,
         editedAt: nowIso,
@@ -348,14 +381,113 @@ export class CompilationService {
     }
 
     await compilationStorage.saveManifest(manifest);
-    return { updatedNumbers, manifest };
+    return {
+      updatedNumbers: imported.updatedFull,
+      updatedShortNumbers: imported.updatedShort,
+      manifest,
+    };
   }
 
-  /**
-   * Собирает итоговые PDF-документы (`conspect.pdf`, `shpory.pdf`)
-   * строго из билетов, одобренных администратором (`reviewStatus === 'approved'`).
-   */
-  public async compileSubjectOutputs(subjectId: number): Promise<BuiltOutputFiles> {
+  public async exportQuestionsMarkdown(subjectId: number): Promise<string> {
+    const subject = await subjectRepository.findById(subjectId);
+    if (!subject) throw new Error('Предмет не найден.');
+
+    const [dbTickets, allUsers] = await Promise.all([
+      ticketRepository.findBySubjectIdSorted(subjectId),
+      userRepository.findAll(),
+    ]);
+    const usersMap = new Map(allUsers.map((u) => [u.telegramId, u.userName]));
+
+    return compilationStorage.writeQuestionsMarkdown(
+      subjectId,
+      subject.subjectName,
+      dbTickets.map((t) => ({
+        ticketNumber: t.ticketNumber,
+        question: t.question,
+        studentName: t.studentId ? usersMap.get(t.studentId) : undefined,
+        editorName: t.editorId ? usersMap.get(t.editorId) : undefined,
+      }))
+    );
+  }
+
+  public async importQuestionsMarkdown(
+    adminTelegramId: number,
+    mdFilePath: string,
+    targetSubjectId?: number
+  ): Promise<{ subjectId: number; subjectName: string; questionsCount: number; isNewSubject: boolean }> {
+    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+      throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
+    }
+
+    const raw = await readFile(mdFilePath, 'utf-8');
+    const parsed = compilationStorage.parseQuestionsMarkdown(raw);
+
+    let subjectId = targetSubjectId;
+    let subjectName = '';
+    let isNewSubject = false;
+
+    if (subjectId) {
+      const existing = await subjectRepository.findById(subjectId);
+      if (!existing) throw new Error('Выбранный предмет не найден.');
+      subjectName = existing.subjectName;
+    } else {
+      if (!parsed.subjectName) {
+        throw new Error('Для создания нового предмета укажите его название в первой строке файла: `# Название предмета`');
+      }
+      const duplicate = await subjectRepository.findByName(parsed.subjectName);
+      if (duplicate) {
+        throw new Error(`Предмет «${parsed.subjectName}» уже существует. Откройте его и используйте «Обновить вопросы из (.md)».`);
+      }
+      await subjectRepository.insert({ subjectName: parsed.subjectName });
+      const created = await subjectRepository.findByName(parsed.subjectName);
+      if (!created) throw new Error('Не удалось создать предмет в БД.');
+      subjectId = created.subjectId;
+      subjectName = created.subjectName;
+      isNewSubject = true;
+    }
+
+    const nowIso = new Date().toISOString();
+    const maxNum = Math.max(...parsed.items.map((i) => i.ticketNumber));
+
+    await db.transaction().execute(async (trx) => {
+      const txTicketRepo = ticketRepository.withTransaction(trx);
+      await txTicketRepo.removeTicketsExceedingNumber(subjectId!, maxNum);
+
+      for (const item of parsed.items) {
+        const existingTicket = await txTicketRepo.findBySubjectAndNumber(subjectId!, item.ticketNumber);
+        if (existingTicket) {
+          await txTicketRepo.update(existingTicket.ticketId, {
+            question: item.question,
+            updatedAt: nowIso,
+          });
+        } else {
+          await txTicketRepo.insert({
+            subjectId: subjectId!,
+            ticketNumber: item.ticketNumber,
+            question: item.question,
+            updatedAt: nowIso,
+          });
+        }
+      }
+    });
+
+    await ticketSheetRepository.saveTicketsList(
+      subjectName,
+      parsed.items.map((i) => ({ ticketNumber: i.ticketNumber, question: i.question }))
+    );
+
+    return {
+      subjectId,
+      subjectName,
+      questionsCount: parsed.items.length,
+      isNewSubject,
+    };
+  }
+
+  public async compileSubjectOutputs(
+    subjectId: number,
+    onProgress?: CompilationProgressCallback
+  ): Promise<BuiltOutputFiles> {
     const subject = await subjectRepository.findById(subjectId);
     if (!subject) throw new Error('Предмет не найден.');
 
@@ -394,14 +526,10 @@ export class CompilationService {
       subjectId,
       subjectName: subject.subjectName,
       tickets: approvedTickets,
+      onProgress,
     });
   }
 
-  /**
-   * Возвращает список получателей готовых материалов по предмету:
-   * студенты с назначенным билетом по этому предмету (`tickets.studentId`)
-   * и пользователи с `editor === 1`, без дублей `telegramId`.
-   */
   public async getEligibleRecipientsForSubject(subjectId: number): Promise<{
     subjectName: string;
     recipientIds: number[];
@@ -444,25 +572,24 @@ export class CompilationService {
     };
   }
 
-  /**
-   * Рассылает 2 готовых PDF-файла (`conspect.pdf`, `shpory.pdf`)
-   * и сопроводительное сообщение целевым получателям предмета.
-   */
   public async broadcastSubjectOutputs(
     adminTelegramId: number,
     subjectId: number
-  ): Promise<{ subjectName: string; sentRecipients: number }> {
+  ): Promise<{ subjectName: string; sentRecipients: number; filesCount: number }> {
     if (!chiefEditorService.isAdmin(adminTelegramId)) {
       throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
     }
 
     const outPaths = compilationStorage.getOutputPaths(subjectId);
-    const mediaPaths = [
-      outPaths.conspectPdf,
-      outPaths.shporyPdf,
+    const candidates = [
+      { path: outPaths.conspectFullPdf, prefix: 'Конспект_Полный', label: 'Конспект (полный)' },
+      { path: outPaths.conspectCompactPdf, prefix: 'Конспект_Компакт', label: 'Конспект (компактный)' },
+      { path: outPaths.shporyFullPdf, prefix: 'Шпаргалки_Полные', label: 'Шпаргалки (полные)' },
+      { path: outPaths.shporyShortPdf, prefix: 'Шпаргалки_Короткие', label: 'Шпаргалки (короткие)' },
     ];
 
-    if (mediaPaths.some((p) => !existsSync(p))) {
+    const ready = candidates.filter((c) => existsSync(c.path));
+    if (!existsSync(outPaths.conspectFullPdf) || !existsSync(outPaths.shporyFullPdf)) {
       throw new Error('Итоговые файлы ещё не собраны. Сначала нажмите «Собрать Конспект и Шпоры».');
     }
 
@@ -476,16 +603,13 @@ export class CompilationService {
       .replace(/[\/\\:*?"<>|]/g, '_')
       .replace(/\s+/g, '_');
 
-    const fileNames = [
-      `Конспект_${safeSubject}.pdf`,
-      `Шпаргалки_${safeSubject}.pdf`,
-    ];
+    const mediaPaths = ready.map((r) => r.path);
+    const fileNames = ready.map((r) => `${r.prefix}_${safeSubject}.pdf`);
+    const listLines = ready.map((r) => `• ${r.label}`).join('\n');
 
     const captionText =
       `📚 *Готовые материалы по предмету: ${escapeMarkdown(eligible.subjectName)}*\n\n` +
-      `Вложены итоговые PDF-файлы:\n` +
-      `• Конспект (PDF)\n` +
-      `• Шпаргалки (PDF)`;
+      `Вложены итоговые PDF-файлы:\n${listLines}`;
 
     for (const userId of eligible.recipientIds) {
       if (captionText.length <= 1024) {
@@ -499,8 +623,10 @@ export class CompilationService {
     return {
       subjectName: eligible.subjectName,
       sentRecipients: eligible.recipientIds.length,
+      filesCount: ready.length,
     };
   }
 }
 
 export const compilationService = new CompilationService();
+

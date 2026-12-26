@@ -58,9 +58,11 @@ async function main(): Promise<void> {
     tickets,
   });
 
-  console.log(`\n✅ Готово! Собрано билетов: ${out.includedCount}`);
-  console.log(`📄 Конспект PDF:  ${out.conspectPdf}`);
-  console.log(`📄 Шпоры PDF:     ${out.shporyPdf}`);
+  console.log(`\n✅ Готово! Собрано полных билетов: ${out.includedCount}, коротких: ${out.includedShortCount}`);
+  console.log(`📄 Конспект (полный):    ${out.conspectFullPdf}`);
+  if (out.conspectCompactPdf) console.log(`📄 Конспект (компакт):   ${out.conspectCompactPdf}`);
+  console.log(`📄 Шпоры (полные):       ${out.shporyFullPdf}`);
+  if (out.shporyShortPdf) console.log(`📄 Шпоры (короткие):     ${out.shporyShortPdf}`);
 }
 
 main().catch((err) => {

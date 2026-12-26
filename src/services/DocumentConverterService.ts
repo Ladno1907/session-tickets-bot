@@ -37,6 +37,9 @@ export interface ConvertTicketInput {
   question: string;
   sourceFilePath: string;
   sourceExtension: string;
+  authorName?: string;
+  editorName?: string;
+  sources?: string[];
 }
 
 interface CropRect {
@@ -227,14 +230,85 @@ export class DocumentConverterService {
       throw new Error(`Неподдерживаемый формат файла для конвертации: ${ext}`);
     }
 
+    const existingMd = await compilationStorage.readDraftMarkdown(input.subjectId, input.ticketNumber);
+    const preservedSources = existingMd ? this.extractExistingSourcesFromFrontmatter(existingMd) : [];
+    const mergedSources = input.sources && input.sources.length > 0 ? input.sources : preservedSources;
+
+    const frontmatter = this.buildYamlFrontmatter({
+      ticket: input.ticketNumber,
+      question: input.question.trim(),
+      author: input.authorName?.trim() || '',
+      editor: input.editorName?.trim() || '',
+      sources: mergedSources,
+    });
+
     const polishedBody = this.beautifyAndFormatMarkdown(bodyMarkdown, input.question);
-    const fullMarkdown = `# Билет №${input.ticketNumber}. ${input.question.trim()}\n\n${polishedBody}\n`;
+    const fullMarkdown = `${frontmatter}\n# Билет №${input.ticketNumber}. ${input.question.trim()}\n\n${polishedBody}\n`;
 
     await this.saveSourcePdf(input.subjectId, input.ticketNumber, input.sourceFilePath, ext).catch((err: any) => {
       console.warn(`source_pdf №${input.ticketNumber}: ${err?.message || err}`);
     });
 
     return compilationStorage.writeDraftMarkdown(input.subjectId, input.ticketNumber, fullMarkdown);
+  }
+
+  private buildYamlFrontmatter(meta: {
+    ticket: number;
+    question: string;
+    author: string;
+    editor: string;
+    sources: string[];
+  }): string {
+    const esc = (v: string) => v.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const sourcesBlock =
+      meta.sources.length > 0
+        ? `sources:\n${meta.sources.map((s) => `  - "${esc(s)}"`).join('\n')}`
+        : 'sources: []';
+
+    return [
+      '---',
+      `ticket: ${meta.ticket}`,
+      `question: "${esc(meta.question)}"`,
+      `author: "${esc(meta.author)}"`,
+      `editor: "${esc(meta.editor)}"`,
+      sourcesBlock,
+      '---',
+    ].join('\n');
+  }
+
+  private extractExistingSourcesFromFrontmatter(rawMd: string): string[] {
+    const match = rawMd.match(/^---\r?\n([\s\S]*?)\r?\n---/);
+    if (!match) return [];
+
+    const yamlBody = match[1];
+    const inlineMatch = yamlBody.match(/^sources:\s*\[([^\]]*)\]/m);
+    if (inlineMatch) {
+      return inlineMatch[1]
+        .split(',')
+        .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+        .filter(Boolean);
+    }
+
+    const lines = yamlBody.split(/\r?\n/);
+    const sources: string[] = [];
+    let inSources = false;
+
+    for (const line of lines) {
+      if (/^sources:\s*$/.test(line.trim())) {
+        inSources = true;
+        continue;
+      }
+      if (inSources) {
+        const itemMatch = line.match(/^\s*-\s*(.+)$/);
+        if (itemMatch) {
+          sources.push(itemMatch[1].trim().replace(/^["']|["']$/g, ''));
+        } else if (/^\S/.test(line)) {
+          break;
+        }
+      }
+    }
+
+    return sources;
   }
 
   private async saveSourcePdf(
@@ -772,7 +846,7 @@ export class DocumentConverterService {
     ticketNumber: number,
     imgIndex: number
   ): Promise<Buffer> {
-    const tempDir = join(process.cwd(), 'data', 'archives', `wmf_tmp_${Date.now()}_${ticketNumber}_${imgIndex}`);
+    const tempDir = join(tmpdir(), `stb_wmf_${Date.now()}_${ticketNumber}_${imgIndex}`);
     await mkdir(tempDir, { recursive: true });
 
     try {
@@ -806,7 +880,7 @@ export class DocumentConverterService {
   // =========================================================================
 
   private async convertLegacyDoc(subjectId: number, ticketNumber: number, filePath: string): Promise<string> {
-    const tempDir = join(process.cwd(), 'data', 'archives', `doc_tmp_${Date.now()}_${ticketNumber}`);
+    const tempDir = join(tmpdir(), `stb_doc_${Date.now()}_${ticketNumber}`);
     await mkdir(tempDir, { recursive: true });
 
     try {

@@ -39,6 +39,7 @@ export interface BuildHtmlInput {
   year?: number;
   teacherName?: string;
   examNotes?: string;
+  onProgress?: (stepIndex: number, totalSteps: number, label: string) => Promise<void>;
 }
 
 export interface BuiltHtmlPair {
@@ -48,9 +49,12 @@ export interface BuiltHtmlPair {
 }
 
 export interface BuiltOutputFiles {
-  conspectPdf: string;
-  shporyPdf: string;
+  conspectFullPdf: string;
+  conspectCompactPdf?: string;
+  shporyFullPdf: string;
+  shporyShortPdf?: string;
   includedCount: number;
+  includedShortCount: number;
 }
 
 interface RenderedTicket {
@@ -59,6 +63,7 @@ interface RenderedTicket {
   bodyHtml: string;
   authorName?: string;
   editorName?: string;
+  sources?: string[];
 }
 
 /**
@@ -266,23 +271,15 @@ export class DocumentBuilderService {
       const rawMd = await compilationStorage.readDraftMarkdown(input.subjectId, item.ticketNumber);
       if (!rawMd) continue;
 
-      const lines = rawMd.replace(/\r\n/g, '\n').split('\n');
-      const firstLine = lines[0]?.trim() || '';
-
-      let resolvedQuestion = item.question.trim();
-      let bodyOnlyMd = rawMd.trim();
-      if (firstLine.startsWith('# ')) {
-        const headingText = firstLine.replace(/^#\s+/, '').replace(/^Билет\s*№?\s*\d+[.:)\s-]*/i, '').trim();
-        if (headingText) resolvedQuestion = headingText;
-        bodyOnlyMd = lines.slice(1).join('\n').trim();
-      }
+      const parsed = this.parseTicketMarkdown(rawMd, item.question, item.authorName, item.editorName);
 
       tickets.push({
         ticketNumber: item.ticketNumber,
-        question: resolvedQuestion,
-        bodyHtml: this.renderMarkdownToHtml(bodyOnlyMd, draftsDir),
-        authorName: item.authorName?.trim() || undefined,
-        editorName: item.editorName?.trim() || undefined,
+        question: parsed.question,
+        bodyHtml: this.renderMarkdownToHtml(parsed.bodyMd, draftsDir),
+        authorName: parsed.authorName,
+        editorName: parsed.editorName,
+        sources: parsed.sources,
       });
     }
 
@@ -370,6 +367,9 @@ ${params.body}
         const attribution: string[] = [];
         if (t.authorName) attribution.push(`Автор: ${escapeHtml(t.authorName)}`);
         if (t.editorName) attribution.push(`Редактор: ${escapeHtml(t.editorName)}`);
+        if (t.sources && t.sources.length > 0) {
+          attribution.push(`Источники: ${escapeHtml(t.sources.join(', '))}`);
+        }
         return (
           `<article class="ticket" data-ticket="${t.ticketNumber}" data-flow-expand>` +
           `<h2 class="ticket-heading" id="ticket-${t.ticketNumber}" data-flow-start data-keep-next data-mark="t${t.ticketNumber}">` +
@@ -518,19 +518,212 @@ ${articles}
   }
 
   /**
-   * Собирает итоговые PDF-файлы предмета (`conspect.pdf`, `shpory.pdf`)
+   * Вырезает YAML frontmatter (`--- ... ---`) и заголовок `# Билет №N...`,
+   * возвращая чистое тело Markdown и актуальные метаданные билета.
+   */
+  private parseTicketMarkdown(
+    rawMd: string,
+    fallbackQuestion: string,
+    fallbackAuthor?: string,
+    fallbackEditor?: string
+  ): {
+    question: string;
+    authorName?: string;
+    editorName?: string;
+    sources?: string[];
+    bodyMd: string;
+  } {
+    let text = rawMd.replace(/\r\n/g, '\n');
+    let question = fallbackQuestion.trim();
+    let authorName = fallbackAuthor?.trim() || undefined;
+    let editorName = fallbackEditor?.trim() || undefined;
+    let sources: string[] = [];
+
+    const fmMatch = text.match(/^---\n([\s\S]*?)\n---\n?/);
+    if (fmMatch) {
+      const yamlBody = fmMatch[1];
+      text = text.slice(fmMatch[0].length);
+
+      const getScalar = (key: string): string | undefined => {
+        const m = yamlBody.match(new RegExp(`^${key}:\\s*(.+)$`, 'm'));
+        if (!m) return undefined;
+        return m[1].trim().replace(/^["']|["']$/g, '').replace(/\\"/g, '"').replace(/\\\\/g, '\\') || undefined;
+      };
+
+      question = getScalar('question') || question;
+      authorName = getScalar('author') || authorName;
+      editorName = getScalar('editor') || editorName;
+
+      const inlineSrc = yamlBody.match(/^sources:\s*\[([^\]]*)\]/m);
+      if (inlineSrc) {
+        sources = inlineSrc[1]
+          .split(',')
+          .map((s) => s.trim().replace(/^["']|["']$/g, ''))
+          .filter(Boolean);
+      } else {
+        let inSources = false;
+        for (const line of yamlBody.split('\n')) {
+          if (/^sources:\s*$/.test(line.trim())) {
+            inSources = true;
+            continue;
+          }
+          if (inSources) {
+            const itemMatch = line.match(/^\s*-\s*(.+)$/);
+            if (itemMatch) {
+              sources.push(itemMatch[1].trim().replace(/^["']|["']$/g, ''));
+            } else if (/^\S/.test(line)) {
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    const lines = text.split('\n');
+    const firstLine = lines[0]?.trim() || '';
+    let bodyMd = text.trim();
+
+    if (firstLine.startsWith('# ')) {
+      const headingText = firstLine.replace(/^#\s+/, '').replace(/^Билет\s*№?\s*\d+[.:)\s-]*/i, '').trim();
+      if (headingText) question = headingText;
+      bodyMd = lines.slice(1).join('\n').trim();
+    }
+
+    return {
+      question,
+      authorName,
+      editorName,
+      sources: sources.length > 0 ? sources : undefined,
+      bodyMd,
+    };
+  }
+
+  /**
+   * Рендерит пару документов (Конспект + Шпаргалки) в одном открытом окне браузера Puppeteer.
+   */
+  private async renderDocumentPair(params: {
+    page: Page;
+    subjectName: string;
+    tickets: RenderedTicket[];
+    meta: { year: number; teacherName?: string; examNotes?: string };
+    outDir: string;
+    conspectBaseName: string;
+    shporyBaseName: string;
+    conspectPdfPath: string;
+    shporyPdfPath: string;
+    stepOffset: number;
+    totalSteps: number;
+    labelPrefix: string;
+    onProgress?: (stepIndex: number, totalSteps: number, label: string) => Promise<void>;
+  }): Promise<string[]> {
+    const warnings: string[] = [];
+    const conspectHtmlPath = join(params.outDir, `${params.conspectBaseName}.html`);
+    const shporyHtmlPath = join(params.outDir, `${params.shporyBaseName}.html`);
+
+    await writeFile(
+      conspectHtmlPath,
+      this.buildConspectHtml(params.subjectName, params.tickets, params.meta, params.outDir),
+      'utf-8'
+    );
+    await writeFile(
+      shporyHtmlPath,
+      this.buildShporyHtml(params.subjectName, params.tickets, params.outDir),
+      'utf-8'
+    );
+
+    if (params.onProgress) {
+      await params.onProgress(params.stepOffset + 1, params.totalSteps, `${params.labelPrefix}: Конспект`);
+    }
+
+    await this.openDocument(params.page, conspectHtmlPath);
+    const front = await params.page.evaluate(runPdfLayout, {
+      flows: [{ source: '#src-front', startPage: 1, firstTemplate: '#tpl-front-first', nextTemplate: '#tpl-front-next' }],
+      options: CONSPECT_LAYOUT,
+    });
+    const body = await params.page.evaluate(runPdfLayout, {
+      flows: [{ source: '#src-body', startPage: front.pages + 1, firstTemplate: '#tpl-page', nextTemplate: '#tpl-page' }],
+      options: CONSPECT_LAYOUT,
+    });
+    const conspectReport: PdfLayoutReport = {
+      pages: body.pages,
+      marks: body.marks,
+      warnings: [...front.warnings, ...body.warnings],
+    };
+    await params.page.evaluate(fillConspectToc, conspectReport.marks);
+    await params.page.evaluate(fillConspectHeaders);
+    warnings.push(...conspectReport.warnings);
+    warnings.push(...(await this.printDocument(params.page, conspectHtmlPath, params.conspectPdfPath)));
+
+    if (params.onProgress) {
+      await params.onProgress(params.stepOffset + 2, params.totalSteps, `${params.labelPrefix}: Шпаргалки`);
+    }
+
+    await this.openDocument(params.page, shporyHtmlPath);
+    const shporyReport = await params.page.evaluate(runPdfLayout, {
+      flows: [{ source: '#src', startPage: 1, firstTemplate: '#tpl-page', nextTemplate: '#tpl-page' }],
+      options: SHPORY_LAYOUT,
+    });
+    warnings.push(...shporyReport.warnings);
+    warnings.push(...(await this.printDocument(params.page, shporyHtmlPath, params.shporyPdfPath)));
+
+    return warnings;
+  }
+
+  /**
+   * Собирает итоговые PDF-файлы предмета (`conspect_full.pdf`, `shpory_full.pdf`,
+   * а при наличии `ticket_<N>_short.md` — также `conspect_compact.pdf` и `shpory_short.pdf`)
    * в папку `data/compiled/<subjectId>/output/`.
    */
   public async buildAllSubjectOutputs(input: BuildHtmlInput): Promise<BuiltOutputFiles> {
     await compilationStorage.ensureSubjectDirs(input.subjectId);
+    const { draftsDir } = compilationStorage.getSubjectDirs(input.subjectId);
     const paths = compilationStorage.getOutputPaths(input.subjectId);
-    const outDir = dirname(paths.conspectPdf);
+    const outDir = dirname(paths.conspectFullPdf);
 
-    const { conspectHtml, shporyHtml, includedCount } = await this.buildSubjectHtmlPair(input);
-    const conspectHtmlPath = join(outDir, 'conspect.html');
-    const shporyHtmlPath = join(outDir, 'shpory.html');
-    await writeFile(conspectHtmlPath, conspectHtml, 'utf-8');
-    await writeFile(shporyHtmlPath, shporyHtml, 'utf-8');
+    const sortedTickets = [...input.tickets].sort((a, b) => a.ticketNumber - b.ticketNumber);
+    const fullRendered: RenderedTicket[] = [];
+    const shortRendered: RenderedTicket[] = [];
+
+    for (const item of sortedTickets) {
+      const rawFullMd = await compilationStorage.readDraftMarkdown(input.subjectId, item.ticketNumber);
+      if (!rawFullMd) continue;
+
+      const parsedFull = this.parseTicketMarkdown(rawFullMd, item.question, item.authorName, item.editorName);
+      fullRendered.push({
+        ticketNumber: item.ticketNumber,
+        question: parsedFull.question,
+        bodyHtml: this.renderMarkdownToHtml(parsedFull.bodyMd, draftsDir),
+        authorName: parsedFull.authorName,
+        editorName: parsedFull.editorName,
+        sources: parsedFull.sources,
+      });
+
+      const rawShortMd = await compilationStorage.readShortMarkdown(input.subjectId, item.ticketNumber);
+      if (rawShortMd && rawShortMd.trim().length > 0) {
+        const parsedShort = this.parseTicketMarkdown(rawShortMd, parsedFull.question, parsedFull.authorName, parsedFull.editorName);
+        shortRendered.push({
+          ticketNumber: item.ticketNumber,
+          question: parsedShort.question,
+          bodyHtml: this.renderMarkdownToHtml(parsedShort.bodyMd, draftsDir),
+          authorName: parsedShort.authorName,
+          editorName: parsedShort.editorName,
+          sources: parsedShort.sources ?? parsedFull.sources,
+        });
+      }
+    }
+
+    if (fullRendered.length === 0) {
+      throw new Error('Нет ни одного готового .md файла для сборки документа.');
+    }
+
+    const meta = {
+      year: input.year ?? new Date().getFullYear(),
+      teacherName: input.teacherName?.trim() || undefined,
+      examNotes: input.examNotes?.trim() || undefined,
+    };
+
+    const hasShort = shortRendered.length > 0;
+    const totalSteps = hasShort ? 4 : 2;
 
     const browser = await puppeteer.launch({
       headless: true,
@@ -542,39 +735,47 @@ ${articles}
     try {
       const page = await browser.newPage();
       await page.setViewport({ width: 1000, height: 1400, deviceScaleFactor: 1 });
-      // при запуске через tsx (esbuild) в код функций, исполняемых в странице, попадает вызов
-      // хелпера `__name` — задаём его, чтобы эти функции работали и в dev-режиме
       await page.evaluateOnNewDocument('window.__name = (fn) => fn;');
 
-      // --- конспект: сначала титул с оглавлением (номера страниц — заготовкой нужной ширины),
-      //     затем билеты; после раскладки в оглавление подставляются настоящие номера
-      await this.openDocument(page, conspectHtmlPath);
-      const front = await page.evaluate(runPdfLayout, {
-        flows: [{ source: '#src-front', startPage: 1, firstTemplate: '#tpl-front-first', nextTemplate: '#tpl-front-next' }],
-        options: CONSPECT_LAYOUT,
-      });
-      const body = await page.evaluate(runPdfLayout, {
-        flows: [{ source: '#src-body', startPage: front.pages + 1, firstTemplate: '#tpl-page', nextTemplate: '#tpl-page' }],
-        options: CONSPECT_LAYOUT,
-      });
-      const conspectReport: PdfLayoutReport = {
-        pages: body.pages,
-        marks: body.marks,
-        warnings: [...front.warnings, ...body.warnings],
-      };
-      await page.evaluate(fillConspectToc, conspectReport.marks);
-      await page.evaluate(fillConspectHeaders);
-      warnings.push(...(await this.printDocument(page, conspectHtmlPath, paths.conspectPdf)));
+      warnings.push(
+        ...(await this.renderDocumentPair({
+          page,
+          subjectName: input.subjectName,
+          tickets: fullRendered,
+          meta,
+          outDir,
+          conspectBaseName: 'conspect_full',
+          shporyBaseName: 'shpory_full',
+          conspectPdfPath: paths.conspectFullPdf,
+          shporyPdfPath: paths.shporyFullPdf,
+          stepOffset: 0,
+          totalSteps,
+          labelPrefix: 'Полная версия',
+          onProgress: input.onProgress,
+        }))
+      );
 
-      // --- шпаргалки
-      await this.openDocument(page, shporyHtmlPath);
-      const shporyReport = await page.evaluate(runPdfLayout, {
-        flows: [{ source: '#src', startPage: 1, firstTemplate: '#tpl-page', nextTemplate: '#tpl-page' }],
-        options: SHPORY_LAYOUT,
-      });
-      warnings.push(...(await this.printDocument(page, shporyHtmlPath, paths.shporyPdf)));
+      if (hasShort) {
+        warnings.push(
+          ...(await this.renderDocumentPair({
+            page,
+            subjectName: input.subjectName,
+            tickets: shortRendered,
+            meta,
+            outDir,
+            conspectBaseName: 'conspect_compact',
+            shporyBaseName: 'shpory_short',
+            conspectPdfPath: paths.conspectCompactPdf,
+            shporyPdfPath: paths.shporyShortPdf,
+            stepOffset: 2,
+            totalSteps,
+            labelPrefix: 'Сокращённая версия',
+            onProgress: input.onProgress,
+          }))
+        );
+      }
 
-      for (const warning of [...conspectReport.warnings, ...shporyReport.warnings, ...warnings]) {
+      for (const warning of warnings) {
         console.warn(`[DocumentBuilder] ${warning}`);
       }
     } finally {
@@ -582,8 +783,12 @@ ${articles}
     }
 
     return {
-      ...paths,
-      includedCount,
+      conspectFullPdf: paths.conspectFullPdf,
+      conspectCompactPdf: hasShort ? paths.conspectCompactPdf : undefined,
+      shporyFullPdf: paths.shporyFullPdf,
+      shporyShortPdf: hasShort ? paths.shporyShortPdf : undefined,
+      includedCount: fullRendered.length,
+      includedShortCount: shortRendered.length,
     };
   }
 }

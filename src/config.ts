@@ -78,7 +78,7 @@ export const config = {
     .filter((id) => !isNaN(id)),
 
   /** Белый список разрешённых расширений файлов решений (в нижнем регистре с точкой). */
-  allowedExtensions: (process.env.ALLOWED_EXTENSIONS || '.pdf,.docx,.doc,.md,.txt,.tex')
+  allowedExtensions: (process.env.ALLOWED_EXTENSIONS || '.pdf,.docx,.doc,.odt')
     .split(',')
     .map((ext) => ext.trim().toLowerCase())
     .filter((ext) => ext.length > 0)

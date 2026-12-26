@@ -1,7 +1,8 @@
 import { InlineKeyboard } from 'grammy';
 import { existsSync } from 'node:fs';
-import { unlink, mkdir } from 'node:fs/promises';
+import { unlink } from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { bot } from '../../../bot.js';
@@ -14,7 +15,7 @@ import { paginateItems, appendPaginationButtons } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
 
-type CompMode = 'subjects' | 'dashboard' | 'list' | 'ticket_card' | 'import_zip' | 'confirm_broadcast';
+type CompMode = 'subjects' | 'dashboard' | 'list' | 'ticket_card' | 'import_zip' | 'import_questions' | 'confirm_broadcast';
 
 /**
  * Экран конвейера сборки итогового конспекта и шпаргалок для Администратора.
@@ -46,7 +47,10 @@ export class AdminTickCompilationScreen implements BaseScreen {
         }
         keyboard.row();
       }
-      keyboard.text('⬅️ Назад в панель', 'comp:exit');
+
+      keyboard
+        .text('➕ Создать предмет из (.md)', 'comp:to_create_subject_md').row()
+        .text('⬅️ Назад в панель', 'comp:exit');
 
       return {
         displayType: 'main_menu',
@@ -71,6 +75,22 @@ export class AdminTickCompilationScreen implements BaseScreen {
         displayType: 'main_menu',
         text,
         reply_markup: new InlineKeyboard().text('❌ Отмена', 'comp:to_dashboard'),
+      };
+    }
+
+    if (mode === 'import_questions') {
+      const isNew = subjectId === 0;
+      const title = isNew
+        ? `➕ *Создание нового предмета из (.md)*\n\nОтправьте \`.md\` файл в формате:\n\`# Название предмета\`\n\`1. Первый вопрос\`\n\`2. Второй вопрос\``
+        : `📝 *Обновление вопросов из (.md)*\n\nОтправьте \`.md\` файл с нумерованным списком вопросов (\`1. Текст вопроса\`) — вопросы обновятся в БД и Google Таблице:`;
+
+      let text = title;
+      if (notice) text += `\n\n${notice}`;
+
+      return {
+        displayType: 'main_menu',
+        text,
+        reply_markup: new InlineKeyboard().text('❌ Отмена', isNew ? 'comp:to_subjects' : 'comp:to_dashboard'),
       };
     }
 
@@ -154,10 +174,15 @@ export class AdminTickCompilationScreen implements BaseScreen {
           : `🟡 Черновик на проверке (версия черновика v${m.draftVersion})`
         : '⚪ Ещё не сконвертирован в .md';
 
+      const shortBadge = item.hasShortVersion
+        ? '✂️ Есть короткая версия (`_short.md`)'
+        : '📄 Только полная версия';
+
       let text =
         `📄 *Черновик билета №${item.ticketNumber}* (${escapeMarkdown(overview.subjectName)})\n\n` +
         `❓ *Вопрос:* ${escapeMarkdown(item.question)}\n\n` +
         `📊 *Статус черновика:* ${statusText}\n` +
+        `✂️ *Версия для шпор:* ${shortBadge}\n` +
         `📁 *Исходник студента:* ${item.hasSourceFile ? '✅ Есть на диске' : '❌ Отсутствует'}`;
 
       if (notice) text += `\n\n${notice}`;
@@ -172,6 +197,10 @@ export class AdminTickCompilationScreen implements BaseScreen {
         } else {
           kb.text('🟢 Одобрить этот .md', `comp_tk_approve:${item.ticketNumber}`).row();
         }
+      }
+
+      if (item.hasShortVersion) {
+        kb.text('📥 Скачать короткий (_short.md)', `comp_tk_dl_short:${item.ticketNumber}`).row();
       }
 
       if (item.hasSourceFile) {
@@ -201,7 +230,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
         `• Студенты с назначенным билетом по предмету: *${eligible.subjectStudentsCount}*\n` +
         `• Пользователи с ролью редактора: *${eligible.editorsCount}*\n` +
         `• Итого уникальных получателей: *${eligible.totalCount}*\n\n` +
-        `Будут отправлены 2 PDF-файла (\`conspect.pdf\`, \`shpory.pdf\`) и сопроводительный текст.`;
+        `Будут отправлены все собранные PDF-файлы (полные и сокращённые при наличии) и сопроводительный текст.`;
 
       if (notice) text += `\n\n${notice}`;
 
@@ -223,18 +252,24 @@ export class AdminTickCompilationScreen implements BaseScreen {
     // -----------------------------------------------------------------------
     const overview = await compilationService.getSubjectOverview(subjectId);
     const outPaths = compilationStorage.getOutputPaths(subjectId);
+    const readyCount = [
+      outPaths.conspectFullPdf,
+      outPaths.conspectCompactPdf,
+      outPaths.shporyFullPdf,
+      outPaths.shporyShortPdf,
+    ].filter((p) => existsSync(p)).length;
     const hasReadyOutputs =
-      existsSync(outPaths.conspectPdf) &&
-      existsSync(outPaths.shporyPdf);
+      existsSync(outPaths.conspectFullPdf) &&
+      existsSync(outPaths.shporyFullPdf);
 
     let text =
       `📚 *Конвейер сборки: ${escapeMarkdown(overview.subjectName)}*\n\n` +
       `📊 *Сводка по билетам (всего ${overview.totalTickets}):*\n` +
       `• Принято редакторами: *${overview.editorApprovedCount}*\n` +
-      `• Сконвертировано в \`.md\`: *${overview.convertedCount}*\n` +
+      `• Сконвертировано в \`.md\`: *${overview.convertedCount}* (коротких: *${overview.shortVersionsCount}*)\n` +
       `• 🟢 Одобрено админом к сборке: *${overview.adminApprovedCount}*\n` +
       `• 🟡 Ожидают проверки админа: *${overview.draftPendingCount}*\n\n` +
-      `📦 *Итоговые файлы:* ${hasReadyOutputs ? '✅ Сгенерированы' : '⏳ Ещё не собирались'}`;
+      `📦 *Итоговые файлы:* ${hasReadyOutputs ? `✅ Сгенерированы (${readyCount} PDF)` : '⏳ Ещё не собирались'}`;
 
     if (notice) text += `\n\n${notice}`;
 
@@ -243,6 +278,8 @@ export class AdminTickCompilationScreen implements BaseScreen {
       .text('🗂 Список билетов (точечная правка)', 'comp:to_list').row()
       .text('📤 Скачать ZIP черновиков (.md)', 'comp:export_zip')
       .text('📥 Загрузить ZIP (.md)', 'comp:to_import_zip').row()
+      .text('📄 Вопросы (.md)', 'comp:export_questions')
+      .text('📝 Обновить вопросы (.md)', 'comp:to_update_questions_md').row()
       .text('🟢 Одобрить все черновики', 'comp:approve_all').row()
       .text('🚀 Собрать Конспект и Шпоры', 'comp:build_all').row();
 
@@ -302,6 +339,17 @@ export class AdminTickCompilationScreen implements BaseScreen {
         return this;
       }
 
+      if (data === 'comp:to_create_subject_md') {
+        ctx.session.meta.compSubjectId = 0;
+        ctx.session.meta.compMode = 'import_questions';
+        return this;
+      }
+
+      if (data === 'comp:to_update_questions_md') {
+        ctx.session.meta.compMode = 'import_questions';
+        return this;
+      }
+
       if (data.startsWith('comp_sub:')) {
         ctx.session.meta.compSubjectId = parseInt(data.split(':')[1], 10);
         ctx.session.meta.compMode = 'dashboard';
@@ -319,11 +367,12 @@ export class AdminTickCompilationScreen implements BaseScreen {
         return this;
       }
 
-      if (!subjectId) return this;
+      if (subjectId === undefined) return this;
 
       if (data === 'comp:batch_convert') {
         try {
-          const res = await compilationService.convertApprovedTicketsForSubject(subjectId);
+          const onProgress = this.createProgressReporter(ctx, '⚙️ Конвертация билетов в .md...');
+          const res = await compilationService.convertApprovedTicketsForSubject(subjectId, onProgress);
           ctx.session.meta.notice =
             `✅ Конвертация завершена!\n` +
             `• Сконвертировано в .md: *${res.converted.length}*\n` +
@@ -350,21 +399,39 @@ export class AdminTickCompilationScreen implements BaseScreen {
           const zipPath = await compilationService.exportDraftsZip(subjectId);
           await messageManager.sendMediaToOne(bot, ctx.from.id, zipPath);
           await unlink(zipPath).catch(() => {});
-          ctx.session.meta.notice = '✅ ZIP-архив с черновиками .md и картинками отправлен в чат!';
+          ctx.session.meta.notice = '✅ ZIP-архив с черновиками .md, вопросами и картинками отправлен в чат!';
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка выгрузки ZIP: ${e.message || e}`;
         }
         return this;
       }
 
+      if (data === 'comp:export_questions') {
+        try {
+          const qPath = await compilationService.exportQuestionsMarkdown(subjectId);
+          await messageManager.sendMediaToOne(bot, ctx.from.id, qPath, undefined, ['questions.md']);
+          ctx.session.meta.notice = '✅ Файл со списком вопросов (`questions.md`) отправлен в чат!';
+        } catch (e: any) {
+          ctx.session.meta.notice = `❌ Ошибка экспорта вопросов: ${e.message || e}`;
+        }
+        return this;
+      }
+
       if (data === 'comp:build_all') {
         try {
-          const out = await compilationService.compileSubjectOutputs(subjectId);
-          await messageManager.sendMediaToOne(bot, ctx.from.id, [
-            out.conspectPdf,
-            out.shporyPdf,
-          ]);
-          ctx.session.meta.notice = `🚀 Сборка завершена (билетов: *${out.includedCount}*)! PDF-файлы отправлены в чат.`;
+          const onProgress = this.createProgressReporter(ctx, '🚀 Сборка конспекта и шпаргалок...');
+          const out = await compilationService.compileSubjectOutputs(subjectId, onProgress);
+          const readyFiles = [
+            out.conspectFullPdf,
+            out.conspectCompactPdf,
+            out.shporyFullPdf,
+            out.shporyShortPdf,
+          ].filter((p): p is string => Boolean(p && existsSync(p)));
+
+          await messageManager.sendMediaToOne(bot, ctx.from.id, readyFiles);
+          ctx.session.meta.notice =
+            `🚀 Сборка завершена (полных: *${out.includedCount}*, коротких: *${out.includedShortCount}*)! ` +
+            `Отправлено PDF: *${readyFiles.length}* шт.`;
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка сборки: ${e.message || e}`;
         }
@@ -374,11 +441,15 @@ export class AdminTickCompilationScreen implements BaseScreen {
       if (data === 'comp:download_outputs') {
         try {
           const out = compilationStorage.getOutputPaths(subjectId);
-          await messageManager.sendMediaToOne(bot, ctx.from.id, [
-            out.conspectPdf,
-            out.shporyPdf,
-          ]);
-          ctx.session.meta.notice = '✅ Готовые PDF-файлы конспекта и шпаргалок отправлены в чат!';
+          const readyFiles = [
+            out.conspectFullPdf,
+            out.conspectCompactPdf,
+            out.shporyFullPdf,
+            out.shporyShortPdf,
+          ].filter((p) => existsSync(p));
+
+          await messageManager.sendMediaToOne(bot, ctx.from.id, readyFiles);
+          ctx.session.meta.notice = `✅ Готовые PDF-файлы (*${readyFiles.length}* шт.) отправлены в чат!`;
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка отправки файлов: ${e.message || e}`;
         }
@@ -434,6 +505,19 @@ export class AdminTickCompilationScreen implements BaseScreen {
         }
         return this;
       }
+
+      if (data.startsWith('comp_tk_dl_short:')) {
+        const tkNum = parseInt(data.split(':')[1], 10);
+        try {
+          const shortPath = compilationStorage.getShortMarkdownPath(subjectId, tkNum);
+          if (!existsSync(shortPath)) throw new Error('Короткая версия ещё не создана.');
+          await messageManager.sendMediaToOne(bot, ctx.from.id, shortPath);
+          ctx.session.meta.notice = `✅ Короткая версия \`ticket_${tkNum}_short.md\` отправлена в чат!`;
+        } catch (e: any) {
+          ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
+        }
+        return this;
+      }
     }
 
     // Приём ZIP-архива от админа в режиме import_zip
@@ -445,20 +529,25 @@ export class AdminTickCompilationScreen implements BaseScreen {
         return this;
       }
 
-      const tempDir = join(process.cwd(), 'data', 'archives');
-      await mkdir(tempDir, { recursive: true });
-      const tempZipPath = join(tempDir, `import_${subjectId}_${Date.now()}.zip`);
+      const tempZipPath = join(tmpdir(), `stb_import_${subjectId}_${Date.now()}.zip`);
 
       try {
         const tgFile = await ctx.api.getFile(doc.file_id);
         await tgFile.download(tempZipPath);
-        const { updatedNumbers } = await compilationService.importVerifiedDraftsZip(subjectId, tempZipPath);
+        const { updatedNumbers, updatedShortNumbers } = await compilationService.importVerifiedDraftsZip(
+          subjectId,
+          tempZipPath
+        );
+
+        const parts: string[] = [];
+        if (updatedNumbers.length > 0) parts.push(`полных: *${updatedNumbers.length}* (№ ${updatedNumbers.join(', ')})`);
+        if (updatedShortNumbers.length > 0) parts.push(`коротких: *${updatedShortNumbers.length}* (№ ${updatedShortNumbers.join(', ')})`);
 
         ctx.session.meta.compMode = 'dashboard';
         ctx.session.meta.notice =
-          updatedNumbers.length > 0
-            ? `✅ Импортировано и автоматически одобрено (🟢) билетов: *${updatedNumbers.length}* (№ ${updatedNumbers.join(', ')})`
-            : '⚠️ В архиве не найдено ни одного файла ticket_N.md.';
+          parts.length > 0
+            ? `✅ Импортировано и одобрено (🟢) билетов — ${parts.join('; ')}`
+            : '⚠️ В архиве не найдено ни одного файла ticket_N.md или ticket_N_short.md.';
         return this;
       } catch (e: any) {
         ctx.session.meta.notice = `❌ Ошибка импорта ZIP: ${e.message || e}`;
@@ -468,7 +557,63 @@ export class AdminTickCompilationScreen implements BaseScreen {
       }
     }
 
+    // Приём .md файла с вопросами в режиме import_questions
+    if (mode === 'import_questions' && ctx.message?.document && ctx.from) {
+      const doc = ctx.message.document;
+      const fileName = doc.file_name || '';
+      if (!fileName.toLowerCase().endsWith('.md')) {
+        ctx.session.meta.notice = '⚠️ Пожалуйста, отправьте файл именно в формате `.md`!';
+        return this;
+      }
+
+      const tempMdPath = join(tmpdir(), `stb_questions_${Date.now()}.md`);
+      const targetSubId = subjectId && subjectId > 0 ? subjectId : undefined;
+
+      try {
+        const tgFile = await ctx.api.getFile(doc.file_id);
+        await tgFile.download(tempMdPath);
+        const res = await compilationService.importQuestionsMarkdown(ctx.from.id, tempMdPath, targetSubId);
+
+        ctx.session.meta.compSubjectId = res.subjectId;
+        ctx.session.meta.compMode = 'dashboard';
+        ctx.session.meta.notice = res.isNewSubject
+          ? `✅ Создан новый предмет *${escapeMarkdown(res.subjectName)}* (вопросов: *${res.questionsCount}*) и выгружен в Google Таблицу!`
+          : `✅ Вопросы предмета *${escapeMarkdown(res.subjectName)}* обновлены (*${res.questionsCount}* шт.) в БД и Google Таблице!`;
+        return this;
+      } catch (e: any) {
+        ctx.session.meta.notice = `❌ Ошибка импорта вопросов: ${e.message || e}`;
+        return this;
+      } finally {
+        await unlink(tempMdPath).catch(() => {});
+      }
+    }
+
     return null;
+  }
+
+  private createProgressReporter(ctx: MyContext, title: string): (current: number, total: number, label: string) => Promise<void> {
+    let lastEditMs = 0;
+
+    return async (current: number, total: number, label: string) => {
+      const now = Date.now();
+      if (current < total && now - lastEditMs < 1500) return;
+      lastEditMs = now;
+
+      const safeTotal = Math.max(1, total);
+      const ratio = Math.min(1, Math.max(0, current / safeTotal));
+      const filled = Math.round(ratio * 10);
+      const bar = `${'█'.repeat(filled)}${'░'.repeat(10 - filled)}`;
+      const percent = Math.round(ratio * 100);
+
+      const text =
+        `${title}\n\n` +
+        `\`[${bar}]\` *${percent}%* (${current} / ${safeTotal})\n` +
+        `📍 _${escapeMarkdown(label)}_`;
+
+      try {
+        await ctx.editMessageText(text, { parse_mode: 'Markdown' });
+      } catch {}
+    };
   }
 
   private cleanupSession(ctx: MyContext): void {
@@ -478,3 +623,4 @@ export class AdminTickCompilationScreen implements BaseScreen {
     delete ctx.session.meta.comp_list_page;
   }
 }
+
