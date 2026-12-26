@@ -1,13 +1,13 @@
 import { mkdir } from 'node:fs/promises';
 import { createWriteStream, existsSync } from 'node:fs';
 import { join, extname, basename } from 'node:path';
+import { tmpdir } from 'node:os';
 import { ZipArchive } from 'archiver';
 import { config } from '../config.js';
 import { MyApi } from '../types/context.js';
 
 export class TicketFileStorage {
   private readonly baseDir = join(process.cwd(), 'data', 'tickets');
-  private readonly archiveDir = join(process.cwd(), 'data', 'archives');
 
   // =========================================================================
   // ВАЛИДАЦИЯ ФОРМАТОВ ФАЙЛОВ (WHITELIST)
@@ -71,21 +71,19 @@ export class TicketFileStorage {
   }
 
   /**
-   * Собирает единый ZIP-архив по предмету из переданного списка файлов на диске.
+   * Собирает единый ZIP-архив по предмету во временной директории ОС.
    */
   public async createSubjectZipArchive(
     subjectName: string,
     files: { ticketNumber: number; filePath: string }[],
     suffix: string = 'Принятые'
   ): Promise<string> {
-    await mkdir(this.archiveDir, { recursive: true });
-
     const safeSubject = subjectName
       .trim()
       .replace(/[\/\\:*?"<>|]/g, '_')
       .replace(/\s+/g, '_');
 
-    const zipPath = join(this.archiveDir, `${safeSubject}_${suffix}_${Date.now()}.zip`);
+    const zipPath = join(tmpdir(), `stb_${safeSubject}_${suffix}_${Date.now()}.zip`);
 
     await new Promise<void>((resolve, reject) => {
       const output = createWriteStream(zipPath);
@@ -107,14 +105,11 @@ export class TicketFileStorage {
   }
 
   /**
-   * Собирает полный резервный ZIP-архив системы: файл базы данных SQLite
-   * и всю директорию `data/` (кроме временной папки `data/archives`).
+   * Собирает полный резервный ZIP-архив системы (SQLite + `data/`) во временной директории ОС.
    */
   public async createFullBackupArchive(): Promise<string> {
-    await mkdir(this.archiveDir, { recursive: true });
-
     const dataDir = join(process.cwd(), 'data');
-    const zipPath = join(this.archiveDir, `backup_${new Date().toISOString().slice(0, 10)}_${Date.now()}.zip`);
+    const zipPath = join(tmpdir(), `stb_backup_${new Date().toISOString().slice(0, 10)}_${Date.now()}.zip`);
 
     await new Promise<void>((resolve, reject) => {
       const output = createWriteStream(zipPath);
@@ -130,10 +125,7 @@ export class TicketFileStorage {
       }
 
       if (existsSync(dataDir)) {
-        archive.glob('**/*', {
-          cwd: dataDir,
-          ignore: ['archives/**'],
-        }, { prefix: 'data' });
+        archive.glob('**/*', { cwd: dataDir }, { prefix: 'data' });
       }
 
       archive.finalize();

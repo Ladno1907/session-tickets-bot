@@ -1,12 +1,9 @@
 import { InlineKeyboard } from 'grammy';
-import { unlink } from 'node:fs/promises';
-import { bot } from '../../../bot.js';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { ProcessStage } from '../../../types/entities.js';
 import { getDeadlinesText } from '../utils.js';
 import { stageManager } from '../../../managers/StageManager.js';
-import { messageManager } from '../../../managers/MessageManager.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTickFilesScreen } from './admin-tick-files.screen.js';
@@ -93,9 +90,7 @@ export class AdminTicketingScreen implements BaseScreen {
 
     if (data === 'admin_dl_backup') {
       try {
-        const zipPath = await chiefEditorService.createFullBackup(ctx.from!.id);
-        await messageManager.sendMediaToOne(bot, ctx.from!.id, zipPath);
-        await unlink(zipPath).catch(() => {});
+        await chiefEditorService.sendFullBackupToAdmin(ctx.from!.id);
         ctx.session.meta.notice = '✅ Полный бэкап (`storage.db` + `data/`) отправлен в чат!';
       } catch (e: any) {
         ctx.session.meta.notice = `❌ Ошибка создания бэкапа: ${e.message || e}`;
@@ -117,8 +112,7 @@ export class AdminTicketingScreen implements BaseScreen {
 
     if (data === 'admin_dl_feedback') {
       try {
-        const filePath = chiefEditorService.getFeedbackFilePath(ctx.from!.id);
-        await messageManager.sendMediaToOne(bot, ctx.from!.id, filePath);
+        await chiefEditorService.sendFeedbackLogToAdmin(ctx.from!.id);
         ctx.session.meta.notice = '✅ Журнал обратной связи (`feedback.md`) отправлен в чат!';
       } catch (e: any) {
         ctx.session.meta.notice = `⚠️ ${e.message || e}`;

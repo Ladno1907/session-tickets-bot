@@ -1,12 +1,7 @@
 import { InlineKeyboard } from 'grammy';
 import { existsSync } from 'node:fs';
-import { unlink } from 'node:fs/promises';
-import { join } from 'node:path';
-import { tmpdir } from 'node:os';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
-import { bot } from '../../../bot.js';
-import { messageManager } from '../../../managers/MessageManager.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { compilationService } from '../../../services/CompilationService.js';
 import { compilationStorage } from '../../../storage/CompilationStorage.js';
@@ -396,9 +391,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
 
       if (data === 'comp:export_zip') {
         try {
-          const zipPath = await compilationService.exportDraftsZip(subjectId);
-          await messageManager.sendMediaToOne(bot, ctx.from.id, zipPath);
-          await unlink(zipPath).catch(() => {});
+          await compilationService.sendDraftsZipToAdmin(ctx.from.id, subjectId);
           ctx.session.meta.notice = '✅ ZIP-архив с черновиками .md, вопросами и картинками отправлен в чат!';
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка выгрузки ZIP: ${e.message || e}`;
@@ -408,8 +401,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
 
       if (data === 'comp:export_questions') {
         try {
-          const qPath = await compilationService.exportQuestionsMarkdown(subjectId);
-          await messageManager.sendMediaToOne(bot, ctx.from.id, qPath, undefined, ['questions.md']);
+          await compilationService.sendQuestionsMarkdownToAdmin(ctx.from.id, subjectId);
           ctx.session.meta.notice = '✅ Файл со списком вопросов (`questions.md`) отправлен в чат!';
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка экспорта вопросов: ${e.message || e}`;
@@ -421,17 +413,10 @@ export class AdminTickCompilationScreen implements BaseScreen {
         try {
           const onProgress = this.createProgressReporter(ctx, '🚀 Сборка конспекта и шпаргалок...');
           const out = await compilationService.compileSubjectOutputs(subjectId, onProgress);
-          const readyFiles = [
-            out.conspectFullPdf,
-            out.conspectCompactPdf,
-            out.shporyFullPdf,
-            out.shporyShortPdf,
-          ].filter((p): p is string => Boolean(p && existsSync(p)));
-
-          await messageManager.sendMediaToOne(bot, ctx.from.id, readyFiles);
+          const sentCount = await compilationService.sendOutputsToAdmin(ctx.from.id, subjectId, out);
           ctx.session.meta.notice =
             `🚀 Сборка завершена (полных: *${out.includedCount}*, коротких: *${out.includedShortCount}*)! ` +
-            `Отправлено PDF: *${readyFiles.length}* шт.`;
+            `Отправлено PDF: *${sentCount}* шт.`;
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка сборки: ${e.message || e}`;
         }
@@ -440,16 +425,8 @@ export class AdminTickCompilationScreen implements BaseScreen {
 
       if (data === 'comp:download_outputs') {
         try {
-          const out = compilationStorage.getOutputPaths(subjectId);
-          const readyFiles = [
-            out.conspectFullPdf,
-            out.conspectCompactPdf,
-            out.shporyFullPdf,
-            out.shporyShortPdf,
-          ].filter((p) => existsSync(p));
-
-          await messageManager.sendMediaToOne(bot, ctx.from.id, readyFiles);
-          ctx.session.meta.notice = `✅ Готовые PDF-файлы (*${readyFiles.length}* шт.) отправлены в чат!`;
+          const sentCount = await compilationService.sendOutputsToAdmin(ctx.from.id, subjectId);
+          ctx.session.meta.notice = `✅ Готовые PDF-файлы (*${sentCount}* шт.) отправлены в чат!`;
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка отправки файлов: ${e.message || e}`;
         }
@@ -509,9 +486,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
       if (data.startsWith('comp_tk_dl_short:')) {
         const tkNum = parseInt(data.split(':')[1], 10);
         try {
-          const shortPath = compilationStorage.getShortMarkdownPath(subjectId, tkNum);
-          if (!existsSync(shortPath)) throw new Error('Короткая версия ещё не создана.');
-          await messageManager.sendMediaToOne(bot, ctx.from.id, shortPath);
+          await compilationService.sendShortDraftToAdmin(ctx.from.id, subjectId, tkNum);
           ctx.session.meta.notice = `✅ Короткая версия \`ticket_${tkNum}_short.md\` отправлена в чат!`;
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
@@ -529,15 +504,9 @@ export class AdminTickCompilationScreen implements BaseScreen {
         return this;
       }
 
-      const tempZipPath = join(tmpdir(), `stb_import_${subjectId}_${Date.now()}.zip`);
-
       try {
-        const tgFile = await ctx.api.getFile(doc.file_id);
-        await tgFile.download(tempZipPath);
-        const { updatedNumbers, updatedShortNumbers } = await compilationService.importVerifiedDraftsZip(
-          subjectId,
-          tempZipPath
-        );
+        const { updatedNumbers, updatedShortNumbers } =
+          await compilationService.importVerifiedDraftsZipFromTelegram(subjectId, doc.file_id);
 
         const parts: string[] = [];
         if (updatedNumbers.length > 0) parts.push(`полных: *${updatedNumbers.length}* (№ ${updatedNumbers.join(', ')})`);
@@ -552,8 +521,6 @@ export class AdminTickCompilationScreen implements BaseScreen {
       } catch (e: any) {
         ctx.session.meta.notice = `❌ Ошибка импорта ZIP: ${e.message || e}`;
         return this;
-      } finally {
-        await unlink(tempZipPath).catch(() => {});
       }
     }
 
@@ -566,13 +533,14 @@ export class AdminTickCompilationScreen implements BaseScreen {
         return this;
       }
 
-      const tempMdPath = join(tmpdir(), `stb_questions_${Date.now()}.md`);
       const targetSubId = subjectId && subjectId > 0 ? subjectId : undefined;
 
       try {
-        const tgFile = await ctx.api.getFile(doc.file_id);
-        await tgFile.download(tempMdPath);
-        const res = await compilationService.importQuestionsMarkdown(ctx.from.id, tempMdPath, targetSubId);
+        const res = await compilationService.importQuestionsMarkdownFromTelegram(
+          ctx.from.id,
+          doc.file_id,
+          targetSubId
+        );
 
         ctx.session.meta.compSubjectId = res.subjectId;
         ctx.session.meta.compMode = 'dashboard';
@@ -583,8 +551,6 @@ export class AdminTickCompilationScreen implements BaseScreen {
       } catch (e: any) {
         ctx.session.meta.notice = `❌ Ошибка импорта вопросов: ${e.message || e}`;
         return this;
-      } finally {
-        await unlink(tempMdPath).catch(() => {});
       }
     }
 

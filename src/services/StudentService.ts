@@ -1,5 +1,7 @@
 import { db } from '../database/client.js';
 import { config } from '../config.js';
+import { bot } from '../bot.js';
+import { ticketFileStorage } from '../storage/TicketFileStorage.js';
 
 import { userRepository } from '../database/repositories/UserRepo.js';
 import { registrationRepository } from '../database/repositories/RegistrationRepo.js';
@@ -260,34 +262,51 @@ export class StudentService {
   }
 
   /**
-   * Фиксирует отправку файла решения студентом по `ticketId`: увеличивает версию файла,
-   * переводит статус билета в `ON_CHECK` и окрашивает ячейку в Google Sheets в серый цвет.
+   * Валидирует файл решения студента, скачивает его с серверов Telegram на диск,
+   * переводит билет в статус `ON_CHECK` и окрашивает ячейку в Google Sheets в серый цвет.
    */
-  async submitTicketById(
-    studentTelegramId: number,
-    ticketId: number,
-    fileExtension: string,
-    comment?: string
-  ): Promise<{ version: number; subjectName: string; ticketNumber: number }> {
+  async submitTicketWithTelegramDocument(params: {
+    studentTelegramId: number;
+    ticketId: number;
+    fileId: string;
+    fileName?: string;
+    fileSize?: number;
+    comment?: string;
+  }): Promise<{ version: number; subjectName: string; ticketNumber: number }> {
+    if (params.fileSize && params.fileSize > 20 * 1024 * 1024) {
+      throw new Error('Файл слишком большой (максимум 20 МБ). Сожмите его и отправьте снова.');
+    }
+
+    const ext = ticketFileStorage.validateFileExtension(params.fileName);
+
     const currentStage = await stageManager.getCurrentStageFast();
     if (currentStage !== ProcessStage.TICKETING && currentStage !== ProcessStage.FINISHED) {
       throw new Error('Отправка билета возможна только на этапе подготовки.');
     }
 
-    const ticket = await this.ticketRepo.findById(ticketId);
-    if (!ticket || ticket.studentId !== studentTelegramId) {
+    const ticket = await this.ticketRepo.findById(params.ticketId);
+    if (!ticket || ticket.studentId !== params.studentTelegramId) {
       throw new Error('Билет не найден или не назначен вам.');
     }
 
     const subject = await this.subjectRepo.findById(ticket.subjectId);
+    const subjectName = subject?.subjectName || '';
     const newFileVersion = (ticket.fileVersion ?? 0) + 1;
 
-    await this.ticketRepo.update(ticketId, {
+    await ticketFileStorage.saveTelegramDocument(
+      bot.api,
+      params.fileId,
+      subjectName,
+      ticket.ticketNumber,
+      newFileVersion
+    );
+
+    await this.ticketRepo.update(params.ticketId, {
       status: TicketStatus.ON_CHECK,
       updatedAt: new Date().toISOString(),
-      ...(comment !== undefined && { studentComment: comment }),
+      ...(params.comment !== undefined && { studentComment: params.comment }),
       fileVersion: newFileVersion,
-      fileExtension,
+      fileExtension: ext,
     });
 
     if (subject) {
@@ -298,20 +317,9 @@ export class StudentService {
 
     return {
       version: newFileVersion,
-      subjectName: subject?.subjectName || '',
+      subjectName,
       ticketNumber: ticket.ticketNumber,
     };
-  }
-
-  /**
-   * Откатывает статус билета обратно в `IN_PROGRESS` при сбое скачивания
-   * документа с серверов Telegram.
-   */
-  async revertTicketStatus(ticketId: number): Promise<void> {
-    await this.ticketRepo.update(ticketId, {
-      status: TicketStatus.IN_PROGRESS,
-      updatedAt: new Date().toISOString(),
-    });
   }
 }
 

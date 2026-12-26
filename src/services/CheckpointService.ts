@@ -1,7 +1,4 @@
 import { Bot } from 'grammy';
-import { readFile, writeFile, mkdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
 import { config } from '../config.js';
 import { MyContext } from '../types/context.js';
 import { TicketStatus } from '../types/entities.js';
@@ -9,6 +6,7 @@ import { checkpointRepository } from '../database/repositories/CheckpointRepo.js
 import { subjectRepository } from '../database/repositories/SubjectRepo.js';
 import { ticketRepository } from '../database/repositories/TicketRepo.js';
 import { userRepository } from '../database/repositories/UserRepo.js';
+import { systemSettingsRepository } from '../database/repositories/SystemSettingsRepo.js';
 import { escapeMarkdown } from '../utils/format.js';
 
 export interface DebtorSubjectInfo {
@@ -46,8 +44,6 @@ export class CheckpointService {
     private readonly ticketRepo = ticketRepository,
     private readonly userRepo = userRepository,
   ) {}
-
-  private readonly settingsPath = join(process.cwd(), 'data', 'checkpoint_settings.json');
 
   // =========================================================================
   // ПОСТРОЕНИЕ ШКАЛЫ ДЕДЛАЙНОВ И РАСЧЁТ ДОЛЖНИКОВ
@@ -270,32 +266,20 @@ export class CheckpointService {
     }
   }
 
-  /**
-   * Возвращает текущие настройки автоматических напоминаний и авто-фиксации просрочек.
-   */
   public async getSettings(): Promise<{ autoRemind: boolean; autoPenalize: boolean }> {
-    try {
-      if (existsSync(this.settingsPath)) {
-        const raw = await readFile(this.settingsPath, 'utf-8');
-        const parsed = JSON.parse(raw);
-        return {
-          autoRemind: parsed.autoRemind !== false,
-          autoPenalize: parsed.autoPenalize !== false,
-        };
-      }
-    } catch {}
-    return { autoRemind: true, autoPenalize: true };
+    const [autoRemind, autoPenalize] = await Promise.all([
+      systemSettingsRepository.getBoolean('checkpoint.auto_remind', true),
+      systemSettingsRepository.getBoolean('checkpoint.auto_penalize', true),
+    ]);
+    return { autoRemind, autoPenalize };
   }
 
-  /**
-   * Переключает один из тумблеров (`autoRemind` или `autoPenalize`).
-   */
   public async toggleSetting(key: 'autoRemind' | 'autoPenalize'): Promise<{ autoRemind: boolean; autoPenalize: boolean }> {
     const current = await this.getSettings();
-    const updated = { ...current, [key]: !current[key] };
-    await mkdir(dirname(this.settingsPath), { recursive: true });
-    await writeFile(this.settingsPath, JSON.stringify(updated, null, 2), 'utf-8');
-    return updated;
+    const nextVal = !current[key];
+    const dbKey = key === 'autoRemind' ? 'checkpoint.auto_remind' : 'checkpoint.auto_penalize';
+    await systemSettingsRepository.setBoolean(dbKey, nextVal);
+    return { ...current, [key]: nextVal };
   }
 }
 

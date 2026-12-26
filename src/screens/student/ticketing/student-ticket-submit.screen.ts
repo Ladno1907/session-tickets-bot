@@ -3,7 +3,6 @@ import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { TicketStatus } from '../../../types/entities.js';
 import { studentService } from '../../../services/StudentService.js';
-import { ticketFileStorage } from '../../../storage/TicketFileStorage.js';
 import { StudentTicketSelectScreen } from './student-ticket-select.screen.js';
 import { StudentTicketingScreen } from './student-ticketing.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
@@ -54,42 +53,20 @@ export class StudentTicketSubmitScreen implements BaseScreen {
       return new StudentTicketSelectScreen();
     }
 
-    if (ctx.message?.document) {
+    if (ctx.message?.document && ctx.from) {
       const ticketId = ctx.session.meta?.targetTicketId;
       if (!ticketId) return new StudentTicketingScreen();
 
       try {
         const doc = ctx.message.document;
-        if (doc.file_size && doc.file_size > 20 * 1024 * 1024) {
-          ctx.session.meta.notice = '⚠️ Файл слишком большой (максимум 20 МБ). Сожмите его и отправьте снова.';
-          return this;
-        }
-
-        const ext = ticketFileStorage.validateFileExtension(doc.file_name);
-
-        const tickets = await studentService.getTicketsForStudent(ctx.from!.id);
-        const currentTicket = tickets.find((t) => t.ticketId === ticketId);
-        if (!currentTicket) throw new Error('Билет не найден');
-
-        const res = await studentService.submitTicketById(
-          ctx.from!.id,
+        const res = await studentService.submitTicketWithTelegramDocument({
+          studentTelegramId: ctx.from.id,
           ticketId,
-          ext,
-          ctx.message.caption
-        );
-
-        try {
-          await ticketFileStorage.saveTelegramDocument(
-            ctx.api,
-            doc.file_id,
-            res.subjectName,
-            res.ticketNumber,
-            res.version
-          );
-        } catch (downloadErr) {
-          await studentService.revertTicketStatus(ticketId);
-          throw downloadErr;
-        }
+          fileId: doc.file_id,
+          fileName: doc.file_name,
+          fileSize: doc.file_size,
+          comment: ctx.message.caption,
+        });
 
         delete ctx.session.meta.targetTicketId;
         ctx.session.meta.notice = `✅ Билет №${res.ticketNumber} (${escapeMarkdown(res.subjectName)}) отправлен на проверку!`;

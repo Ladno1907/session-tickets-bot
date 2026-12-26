@@ -1,5 +1,7 @@
 import { existsSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { readFile, unlink } from 'node:fs/promises';
 import { bot } from '../bot.js';
 import { messageManager } from '../managers/MessageManager.js';
 import { db } from '../database/client.js';
@@ -625,6 +627,90 @@ export class CompilationService {
       sentRecipients: eligible.recipientIds.length,
       filesCount: ready.length,
     };
+  }
+
+  public async sendDraftsZipToAdmin(adminTelegramId: number, subjectId: number): Promise<void> {
+    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+      throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
+    }
+    const zipPath = await this.exportDraftsZip(subjectId);
+    try {
+      await messageManager.sendMediaToOne(bot, adminTelegramId, zipPath);
+    } finally {
+      await unlink(zipPath).catch(() => {});
+    }
+  }
+
+  public async sendQuestionsMarkdownToAdmin(adminTelegramId: number, subjectId: number): Promise<void> {
+    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+      throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
+    }
+    const qPath = await this.exportQuestionsMarkdown(subjectId);
+    await messageManager.sendMediaToOne(bot, adminTelegramId, qPath, undefined, ['questions.md']);
+  }
+
+  public async sendOutputsToAdmin(
+    adminTelegramId: number,
+    subjectId: number,
+    files?: BuiltOutputFiles
+  ): Promise<number> {
+    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+      throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
+    }
+    const candidates = files
+      ? [files.conspectFullPdf, files.conspectCompactPdf, files.shporyFullPdf, files.shporyShortPdf]
+      : Object.values(compilationStorage.getOutputPaths(subjectId));
+
+    const readyFiles = candidates.filter((p): p is string => Boolean(p && existsSync(p)));
+    if (readyFiles.length === 0) {
+      throw new Error('Готовые PDF-файлы не найдены на диске.');
+    }
+    await messageManager.sendMediaToOne(bot, adminTelegramId, readyFiles);
+    return readyFiles.length;
+  }
+
+  public async sendShortDraftToAdmin(
+    adminTelegramId: number,
+    subjectId: number,
+    ticketNumber: number
+  ): Promise<void> {
+    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+      throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
+    }
+    const shortPath = compilationStorage.getShortMarkdownPath(subjectId, ticketNumber);
+    if (!existsSync(shortPath)) {
+      throw new Error('Короткая версия ещё не создана.');
+    }
+    await messageManager.sendMediaToOne(bot, adminTelegramId, shortPath);
+  }
+
+  public async importVerifiedDraftsZipFromTelegram(
+    subjectId: number,
+    fileId: string
+  ): Promise<{ updatedNumbers: number[]; updatedShortNumbers: number[]; manifest: SubjectCompilationManifest }> {
+    const tempZipPath = join(tmpdir(), `stb_import_${subjectId}_${Date.now()}.zip`);
+    try {
+      const tgFile = await bot.api.getFile(fileId);
+      await tgFile.download(tempZipPath);
+      return await this.importVerifiedDraftsZip(subjectId, tempZipPath);
+    } finally {
+      await unlink(tempZipPath).catch(() => {});
+    }
+  }
+
+  public async importQuestionsMarkdownFromTelegram(
+    adminTelegramId: number,
+    fileId: string,
+    targetSubjectId?: number
+  ): Promise<{ subjectId: number; subjectName: string; questionsCount: number; isNewSubject: boolean }> {
+    const tempMdPath = join(tmpdir(), `stb_questions_${Date.now()}.md`);
+    try {
+      const tgFile = await bot.api.getFile(fileId);
+      await tgFile.download(tempMdPath);
+      return await this.importQuestionsMarkdown(adminTelegramId, tempMdPath, targetSubjectId);
+    } finally {
+      await unlink(tempMdPath).catch(() => {});
+    }
   }
 }
 

@@ -15,6 +15,8 @@ export interface DatabaseSchema {
   user_main_menu_states: UserMainMenuStateTable;
   sessions: SessionsTable;
   checkpoints: CheckpointsTable;
+  system_settings: SystemSettingsTable;
+  compiled_tickets: CompiledTicketsTable;
 }
 
 export interface SessionsTable {
@@ -88,3 +90,24 @@ export interface CheckpointsTable {
   remindedAt?: string | null;
   processedAt?: string | null;
 }
+
+export interface SystemSettingsTable {
+  key: string;
+  value: string;
+  updatedAt: string;
+}
+
+export interface CompiledTicketsTable {
+  subjectId: number;
+  ticketNumber: number;
+  ticketId: number;
+  question: string;
+  sourceExtension: string;
+  sourceFileVersion: number;
+  draftVersion: number;
+  hasShortVersion: 0 | 1;
+  reviewStatus: 'draft' | 'approved';
+  convertedAt: string;
+  editedAt?: string | null;
+}
+

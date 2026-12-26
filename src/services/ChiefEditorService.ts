@@ -1,8 +1,6 @@
-import { Bot } from 'grammy';
 import { existsSync } from 'node:fs';
 import { db } from '../database/client.js';
 import { bot } from '../bot.js';
-import { MyContext } from '../types/context.js';
 import { ProcessConfig, ProcessStage, TicketStatus } from '../types/entities.js';
 import { ParsedSubjectRow } from '../types/sheets.js';
 import { config } from '../config.js';
@@ -130,7 +128,7 @@ export class ChiefEditorService {
    * Переводит систему из подготовительного этапа (`PREPARATION`) в этап регистрации (`REGISTRATION`),
    * предварительно проверяя наличие всех трёх обязательных дедлайнов.
    */
-  async startRegistrationStage(chiefEditorTelegramId: number, botInstance: Bot<MyContext>): Promise<void> {
+  async startRegistrationStage(chiefEditorTelegramId: number): Promise<void> {
     this.assertAdmin(chiefEditorTelegramId);
 
     const currentConfig = await this.processConfigRepo.findGlobalConfig();
@@ -156,7 +154,7 @@ export class ChiefEditorService {
     await stageManager.executeTransitionEffects(
       ProcessStage.PREPARATION,
       ProcessStage.REGISTRATION,
-      botInstance
+      bot
     );
 
     await this.processConfigRepo.update({ currentStage: ProcessStage.REGISTRATION });
@@ -1398,6 +1396,68 @@ export class ChiefEditorService {
     await this.ticketSheetRepo
       .updateTicketCellColor(ticketView.subjectName, ticketView.ticketNumber, status)
       .catch((err) => console.error('Ошибка покраски ячейки в Sheets:', err));
+  }
+
+  /**
+   * Отправляет полный бэкап (БД + data/) в личный чат администратора и удаляет временный архив.
+   */
+  async sendFullBackupToAdmin(chiefEditorTelegramId: number): Promise<void> {
+    this.assertAdmin(chiefEditorTelegramId);
+    const { messageManager } = await import('../managers/MessageManager.js');
+    const { unlink } = await import('node:fs/promises');
+    const zipPath = await ticketFileStorage.createFullBackupArchive();
+    try {
+      await messageManager.sendMediaToOne(bot, chiefEditorTelegramId, zipPath);
+    } finally {
+      await unlink(zipPath).catch(() => {});
+    }
+  }
+
+  /**
+   * Отправляет файл журнала обратной связи (`feedback.md`) в личный чат администратора.
+   */
+  async sendFeedbackLogToAdmin(chiefEditorTelegramId: number): Promise<void> {
+    this.assertAdmin(chiefEditorTelegramId);
+    const filePath = this.getFeedbackFilePath(chiefEditorTelegramId);
+    const { messageManager } = await import('../managers/MessageManager.js');
+    await messageManager.sendMediaToOne(bot, chiefEditorTelegramId, filePath);
+  }
+
+  /**
+   * Выгружает файлы билетов предмета в чат администратора (альбомом или единым ZIP-архивом).
+   */
+  async sendTicketFilesToAdmin(
+    chiefEditorTelegramId: number,
+    subjectId: number,
+    mode: 'approved' | 'all' | 'zip_approved'
+  ): Promise<{ subjectName: string; filesCount: number }> {
+    this.assertAdmin(chiefEditorTelegramId);
+    const onlyApproved = mode !== 'all';
+    const { subjectName, files } = await this.getTicketFilesForSubject(
+      chiefEditorTelegramId,
+      subjectId,
+      onlyApproved
+    );
+
+    if (files.length === 0) {
+      throw new Error(`По предмету «${subjectName}» подходящих файлов на диске не найдено.`);
+    }
+
+    const { messageManager } = await import('../managers/MessageManager.js');
+
+    if (mode === 'zip_approved') {
+      const { unlink } = await import('node:fs/promises');
+      const zipPath = await ticketFileStorage.createSubjectZipArchive(subjectName, files, 'Принятые');
+      try {
+        await messageManager.sendMediaToOne(bot, chiefEditorTelegramId, zipPath);
+      } finally {
+        await unlink(zipPath).catch(() => {});
+      }
+    } else {
+      await messageManager.sendMediaToOne(bot, chiefEditorTelegramId, files.map((f) => f.filePath));
+    }
+
+    return { subjectName, filesCount: files.length };
   }
 
   /**

@@ -1,4 +1,4 @@
-import { db } from './client.js';
+import { db } from '../database/client.js';
 import { ProcessStage } from '../types/entities.js';
 
 const FIRST_NAMES = ['Иван', 'Алексей', 'Михаил', 'Дмитрий', 'Артем', 'Сергей', 'Никита', 'Павел', 'Александр', 'Егор', 'Ольга', 'Анна', 'Елена', 'Мария', 'Юлия', 'Татьяна'];
@@ -73,4 +73,14 @@ export async function seedFakeData(count: number = 25): Promise<void> {
 
   console.log(`✅ База данных успешно заполнена ${count} тестовыми пользователями.`);
 }
+
+const argCount = Number(process.argv[2]);
+const count = !isNaN(argCount) && argCount > 0 ? argCount : 25;
+
+seedFakeData(count)
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('❌ Ошибка генерации тестовых данных:', err);
+    process.exit(1);
+  });
 

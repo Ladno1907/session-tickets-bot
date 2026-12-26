@@ -4,6 +4,7 @@ import { join, basename } from 'node:path';
 import { tmpdir } from 'node:os';
 import { ZipArchive } from 'archiver';
 import AdmZip from 'adm-zip';
+import { compiledTicketRepository } from '../database/repositories/CompiledTicketRepo.js';
 
 export type CompiledTicketReviewStatus = 'draft' | 'approved';
 
@@ -60,7 +61,6 @@ export class CompilationStorage {
     draftsDir: string;
     imagesDir: string;
     outputDir: string;
-    manifestPath: string;
     questionsPath: string;
   } {
     const baseDir = join(this.rootDir, String(subjectId));
@@ -70,7 +70,6 @@ export class CompilationStorage {
       draftsDir,
       imagesDir: join(draftsDir, 'images'),
       outputDir: join(baseDir, 'output'),
-      manifestPath: join(baseDir, 'manifest.json'),
       questionsPath: join(draftsDir, 'questions.md'),
     };
   }
@@ -109,52 +108,56 @@ export class CompilationStorage {
   }
 
   // =========================================================================
-  // РАБОТА С МАНИФЕСТОМ (`manifest.json`)
+  // РАБОТА С РЕЕСТРОМ ЧЕРНОВИКОВ В SQLITE (`compiled_tickets`)
   // =========================================================================
 
   public async loadManifest(subjectId: number, subjectName: string): Promise<SubjectCompilationManifest> {
     await this.ensureSubjectDirs(subjectId);
-    const { manifestPath } = this.getSubjectDirs(subjectId);
+    const rows = await compiledTicketRepository.findBySubjectId(subjectId);
 
-    if (!existsSync(manifestPath)) {
-      const fresh: SubjectCompilationManifest = {
-        subjectId,
-        subjectName,
-        updatedAt: new Date().toISOString(),
-        tickets: {},
+    const tickets: Record<number, CompiledTicketManifestItem> = {};
+    for (const row of rows) {
+      tickets[row.ticketNumber] = {
+        ticketId: row.ticketId,
+        ticketNumber: row.ticketNumber,
+        question: row.question,
+        sourceExtension: row.sourceExtension,
+        sourceFileVersion: row.sourceFileVersion,
+        draftVersion: row.draftVersion,
+        hasShortVersion: this.hasShortMarkdown(subjectId, row.ticketNumber),
+        reviewStatus: row.reviewStatus,
+        convertedAt: row.convertedAt,
+        editedAt: row.editedAt ?? undefined,
       };
-      await this.saveManifest(fresh);
-      return fresh;
     }
 
-    try {
-      const raw = await readFile(manifestPath, 'utf-8');
-      const parsed = JSON.parse(raw) as SubjectCompilationManifest;
-      parsed.subjectName = subjectName;
-      parsed.tickets = parsed.tickets || {};
-
-      for (const item of Object.values(parsed.tickets)) {
-        item.hasShortVersion = this.hasShortMarkdown(subjectId, item.ticketNumber);
-      }
-
-      return parsed;
-    } catch {
-      const fallback: SubjectCompilationManifest = {
-        subjectId,
-        subjectName,
-        updatedAt: new Date().toISOString(),
-        tickets: {},
-      };
-      await this.saveManifest(fallback);
-      return fallback;
-    }
+    return {
+      subjectId,
+      subjectName,
+      updatedAt: new Date().toISOString(),
+      tickets,
+    };
   }
 
   public async saveManifest(manifest: SubjectCompilationManifest): Promise<void> {
     await this.ensureSubjectDirs(manifest.subjectId);
     manifest.updatedAt = new Date().toISOString();
-    const { manifestPath } = this.getSubjectDirs(manifest.subjectId);
-    await writeFile(manifestPath, JSON.stringify(manifest, null, 2), 'utf-8');
+
+    for (const item of Object.values(manifest.tickets)) {
+      await compiledTicketRepository.upsert({
+        subjectId: manifest.subjectId,
+        ticketNumber: item.ticketNumber,
+        ticketId: item.ticketId,
+        question: item.question,
+        sourceExtension: item.sourceExtension,
+        sourceFileVersion: item.sourceFileVersion,
+        draftVersion: item.draftVersion,
+        hasShortVersion: this.hasShortMarkdown(manifest.subjectId, item.ticketNumber) ? 1 : 0,
+        reviewStatus: item.reviewStatus,
+        convertedAt: item.convertedAt,
+        editedAt: item.editedAt ?? null,
+      });
+    }
   }
 
   // =========================================================================

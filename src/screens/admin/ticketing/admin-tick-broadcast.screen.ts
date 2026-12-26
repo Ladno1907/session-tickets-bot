@@ -1,9 +1,8 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
-import { bot } from '../../../bot.js';
-import { messageManager } from '../../../managers/MessageManager.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { broadcastService } from '../../../services/BroadcastService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
 
@@ -167,7 +166,7 @@ export class AdminTickBroadcastScreen implements BaseScreen {
         ctx.session.meta.bcMode = mode as BroadcastMode;
 
         if (mode === 'all' || mode === 'students' || mode === 'editors') {
-          ctx.session.meta.bcRecipients = await chiefEditorService.getBroadcastRecipientIds(ctx.from.id, mode);
+          ctx.session.meta.bcRecipients = await broadcastService.getRecipientIds(ctx.from.id, mode);
           ctx.session.meta.bcDocs = [];
           ctx.session.meta.bcStep = 'attach_files';
           return this;
@@ -222,7 +221,7 @@ export class AdminTickBroadcastScreen implements BaseScreen {
         const subjectIds: number[] = ctx.session.meta.bcSubjectIds || [];
         const role = mode === 'students_by_sub' ? 'students' : 'editors';
 
-        const recipients = await chiefEditorService.getBroadcastRecipientsBySubjects(ctx.from.id, role, subjectIds);
+        const recipients = await broadcastService.getRecipientsBySubjects(ctx.from.id, role, subjectIds);
         if (recipients.length === 0) {
           ctx.session.meta.notice = '⚠️ По выбранным предметам не найдено ни одного получателя.';
           return this;
@@ -257,7 +256,7 @@ export class AdminTickBroadcastScreen implements BaseScreen {
     const step = ctx.session.meta?.bcStep as BroadcastStep | undefined;
 
     if (step === 'select_fio' && ctx.message?.text) {
-      const { matched, missed } = await chiefEditorService.resolveBroadcastUsersByQuery(
+      const { matched, missed } = await broadcastService.resolveUsersByQuery(
         ctx.from.id,
         ctx.message.text
       );
@@ -343,26 +342,19 @@ export class AdminTickBroadcastScreen implements BaseScreen {
   private async executeBroadcast(ctx: MyContext, rawText?: string): Promise<BaseScreen> {
     const recipients: number[] = ctx.session.meta?.bcRecipients || [];
     const docs: AttachedDoc[] = ctx.session.meta?.bcDocs || [];
-    const formattedText = rawText ? `📢 *Объявление от администратора:*\n\n${rawText}` : undefined;
+    const mode = ctx.session.meta?.bcMode as string | undefined;
 
     try {
-      if (docs.length > 0) {
-        const fileIds = docs.map((d) => d.fileId);
-        const mediaTypes: ('document' | 'photo')[] = docs.map((d) => d.kind ?? 'document');
-        if (formattedText && formattedText.length <= 1024) {
-          await messageManager.broadcastTelegramDocsWithCaption(bot, recipients, fileIds, formattedText, mediaTypes);
-        } else {
-          await messageManager.broadcastTelegramDocsWithCaption(bot, recipients, fileIds, undefined, mediaTypes);
-          if (formattedText) {
-            await messageManager.broadcastTextToUsers(bot, recipients, formattedText);
-          }
-        }
-      } else if (formattedText) {
-        await messageManager.broadcastTextToUsers(bot, recipients, formattedText);
-      }
+      const res = await broadcastService.executeBroadcast({
+        adminTelegramId: ctx.from!.id,
+        recipientIds: recipients,
+        rawText,
+        attachments: docs,
+        audienceLabel: mode,
+      });
 
       this.cleanupSession(ctx);
-      ctx.session.meta.notice = `✅ Рассылка успешно отправлена *${recipients.length}* получателям (файлов: ${docs.length})!`;
+      ctx.session.meta.notice = `✅ Рассылка успешно отправлена *${res.sentCount}* получателям (сохранено файлов: ${res.savedFilesCount})!`;
       return new AdminTicketingScreen();
     } catch (e: any) {
       this.cleanupSession(ctx);

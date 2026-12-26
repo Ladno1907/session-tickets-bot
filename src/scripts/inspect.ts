@@ -1,4 +1,4 @@
-import { db } from './client.js';
+import { db } from '../database/client.js';
 
 /**
  * CLI-утилита (`npm run db:inspect`) для вывода сводной диагностики таблиц SQLite в консоль.
@@ -40,4 +40,11 @@ export async function inspectDatabase(): Promise<void> {
     console.log('\n⚪ Билеты пока никому не распределены (идет этап регистрации).');
   }
 }
+
+inspectDatabase()
+  .then(() => process.exit(0))
+  .catch((err) => {
+    console.error('❌ Ошибка инспекции БД:', err);
+    process.exit(1);
+  });
 

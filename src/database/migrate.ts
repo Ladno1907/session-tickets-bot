@@ -1,6 +1,7 @@
 import { sql } from 'kysely';
-import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { mkdir, readFile, readdir, unlink } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { config } from '../config.js';
 import { db } from './client.js';
 
@@ -142,6 +143,112 @@ export async function migrate(): Promise<void> {
   if (!hasMissedDeadlines) {
     await sql`ALTER TABLE users ADD COLUMN missed_deadlines INTEGER NOT NULL DEFAULT 0`.execute(db);
     console.log('Миграция: в таблицу users добавлена колонка missed_deadlines.');
+  }
+
+  // Системные настройки автоматики (чекпоинты, автобэкапы и др.)
+  await db.schema
+    .createTable('system_settings')
+    .ifNotExists()
+    .addColumn('key', 'text', (col) => col.primaryKey())
+    .addColumn('value', 'text', (col) => col.notNull())
+    .addColumn('updated_at', 'text', (col) => col.notNull())
+    .execute();
+
+  // Состояние .md черновиков билетов (замена manifest.json)
+  await db.schema
+    .createTable('compiled_tickets')
+    .ifNotExists()
+    .addColumn('subject_id', 'integer', (col) =>
+      col.notNull().references('subjects.subject_id').onDelete('cascade')
+    )
+    .addColumn('ticket_number', 'integer', (col) => col.notNull())
+    .addColumn('ticket_id', 'integer', (col) => col.notNull())
+    .addColumn('question', 'text', (col) => col.notNull())
+    .addColumn('source_extension', 'text', (col) => col.notNull())
+    .addColumn('source_file_version', 'integer', (col) => col.notNull())
+    .addColumn('draft_version', 'integer', (col) => col.notNull().defaultTo(1))
+    .addColumn('has_short_version', 'integer', (col) => col.notNull().defaultTo(0))
+    .addColumn('review_status', 'text', (col) => col.notNull().defaultTo('draft'))
+    .addColumn('converted_at', 'text', (col) => col.notNull())
+    .addColumn('edited_at', 'text')
+    .addPrimaryKeyConstraint('pk_compiled_tickets', ['subject_id', 'ticket_number'])
+    .execute();
+
+  // Однократная миграция data/checkpoint_settings.json -> system_settings
+  const legacyCpSettingsPath = join(process.cwd(), 'data', 'checkpoint_settings.json');
+  if (existsSync(legacyCpSettingsPath)) {
+    try {
+      const raw = await readFile(legacyCpSettingsPath, 'utf-8');
+      const parsed = JSON.parse(raw);
+      const nowIso = new Date().toISOString();
+      const entries: [string, string][] = [
+        ['checkpoint.auto_remind', parsed.autoRemind !== false ? 'true' : 'false'],
+        ['checkpoint.auto_penalize', parsed.autoPenalize !== false ? 'true' : 'false'],
+      ];
+      for (const [key, value] of entries) {
+        await db
+          .insertInto('system_settings')
+          .values({ key, value, updatedAt: nowIso })
+          .onConflict((oc) => oc.column('key').doNothing())
+          .execute();
+      }
+      await unlink(legacyCpSettingsPath);
+      console.log('Миграция: checkpoint_settings.json перенесён в SQLite (system_settings).');
+    } catch (err) {
+      console.warn('Миграция: не удалось импортировать checkpoint_settings.json:', err);
+    }
+  }
+
+  // Однократная миграция data/compiled/<subjectId>/manifest.json -> compiled_tickets
+  const compiledRoot = join(process.cwd(), 'data', 'compiled');
+  if (existsSync(compiledRoot)) {
+    const subDirs = await readdir(compiledRoot, { withFileTypes: true });
+    for (const dir of subDirs) {
+      if (!dir.isDirectory()) continue;
+      const subId = Number(dir.name);
+      if (isNaN(subId)) continue;
+
+      const manifestPath = join(compiledRoot, dir.name, 'manifest.json');
+      if (!existsSync(manifestPath)) continue;
+
+      try {
+        const subjectExists = await db
+          .selectFrom('subjects')
+          .select('subjectId')
+          .where('subjectId', '=', subId)
+          .executeTakeFirst();
+
+        if (subjectExists) {
+          const raw = await readFile(manifestPath, 'utf-8');
+          const parsed = JSON.parse(raw);
+          const ticketsObj = parsed?.tickets || {};
+          for (const item of Object.values<any>(ticketsObj)) {
+            if (!item || typeof item.ticketNumber !== 'number') continue;
+            await db
+              .insertInto('compiled_tickets')
+              .values({
+                subjectId: subId,
+                ticketNumber: item.ticketNumber,
+                ticketId: Number(item.ticketId || 0),
+                question: String(item.question || `Билет №${item.ticketNumber}`),
+                sourceExtension: String(item.sourceExtension || '.docx'),
+                sourceFileVersion: Number(item.sourceFileVersion || 1),
+                draftVersion: Number(item.draftVersion || 1),
+                hasShortVersion: item.hasShortVersion ? 1 : 0,
+                reviewStatus: item.reviewStatus === 'approved' ? 'approved' : 'draft',
+                convertedAt: String(item.convertedAt || new Date().toISOString()),
+                editedAt: item.editedAt ? String(item.editedAt) : null,
+              })
+              .onConflict((oc) => oc.columns(['subjectId', 'ticketNumber']).doNothing())
+              .execute();
+          }
+        }
+        await unlink(manifestPath);
+        console.log(`Миграция: manifest.json (предмет ${subId}) перенесён в SQLite (compiled_tickets).`);
+      } catch (err) {
+        console.warn(`Миграция: ошибка переноса manifest.json для предмета ${subId}:`, err);
+      }
+    }
   }
 
   await sql`PRAGMA foreign_keys = ON`.execute(db);

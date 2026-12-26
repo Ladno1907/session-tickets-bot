@@ -1,10 +1,8 @@
-import { InlineKeyboard, InputFile } from 'grammy';
-import { existsSync } from 'node:fs';
+import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { TicketStatus } from '../../../types/entities.js';
 import { editorService } from '../../../services/EditorService.js';
-import { ticketFileStorage } from '../../../storage/TicketFileStorage.js';
 import { EditorTicketingScreen } from './editor-ticketing.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 
@@ -75,22 +73,13 @@ export class EditorTicketReviewScreen implements BaseScreen {
     }
     if (notice) text += `\n${notice}`;
 
-    let documentPath: string | undefined;
-    if (ticket.fileVersion && ticket.fileExtension) {
-      const candidatePath = ticketFileStorage.getFilePath(
-        ticket.subjectName,
-        ticket.ticketNumber,
-        ticket.fileVersion,
-        ticket.fileExtension
-      );
-      if (existsSync(candidatePath)) {
-        documentPath = candidatePath;
-        if (text.length > 1000) {
-          text = text.slice(0, 997) + '...';
-        }
-      } else {
-        text += `\n⚠️ _Файл решения не найден на сервере._`;
+    const documentPath = editorService.getTicketFilePathIfExists(ticket);
+    if (documentPath) {
+      if (text.length > 1000) {
+        text = text.slice(0, 997) + '...';
       }
+    } else if (ticket.fileVersion && ticket.fileExtension) {
+      text += `\n⚠️ _Файл решения не найден на сервере._`;
     }
 
     const kb = new InlineKeyboard();
@@ -134,13 +123,6 @@ export class EditorTicketReviewScreen implements BaseScreen {
       if (action === 'approve' && ticketId) {
         try {
           const ticketView = await editorService.acceptTicket(ctx.from!.id, ticketId);
-          if (ticketView.studentId) {
-            await ctx.api.sendMessage(
-              ticketView.studentId,
-              `✅ Ваш билет *№${ticketView.ticketNumber}* по предмету *${escapeMarkdown(ticketView.subjectName)}* принят редактором!`,
-              { parse_mode: 'Markdown' }
-            ).catch(() => {});
-          }
           delete ctx.session.meta.reviewTicketId;
           delete ctx.session.meta.edActionMode;
           ctx.session.meta.notice = `✅ Билет №${ticketView.ticketNumber} (${escapeMarkdown(ticketView.subjectName)}) принят!`;
@@ -166,35 +148,6 @@ export class EditorTicketReviewScreen implements BaseScreen {
       const comment = ctx.message.text.trim();
       try {
         const ticketView = await editorService.sendTicketForRework(ctx.from!.id, ticketId, comment);
-        if (ticketView.studentId) {
-          const msgText =
-            `🔄 Ваш билет *№${ticketView.ticketNumber}* по предмету *${escapeMarkdown(ticketView.subjectName)}* отправлен на доработку.\n\n` +
-            `💬 *Комментарий редактора:* ${escapeMarkdown(comment)}`;
-
-          const filePath =
-            ticketView.fileVersion && ticketView.fileExtension
-              ? ticketFileStorage.getFilePath(
-                  ticketView.subjectName,
-                  ticketView.ticketNumber,
-                  ticketView.fileVersion,
-                  ticketView.fileExtension
-                )
-              : undefined;
-
-          if (filePath && existsSync(filePath)) {
-            if (msgText.length <= 1024) {
-              await ctx.api.sendDocument(ticketView.studentId, new InputFile(filePath), {
-                caption: msgText,
-                parse_mode: 'Markdown',
-              }).catch(() => {});
-            } else {
-              await ctx.api.sendDocument(ticketView.studentId, new InputFile(filePath)).catch(() => {});
-              await ctx.api.sendMessage(ticketView.studentId, msgText, { parse_mode: 'Markdown' }).catch(() => {});
-            }
-          } else {
-            await ctx.api.sendMessage(ticketView.studentId, msgText, { parse_mode: 'Markdown' }).catch(() => {});
-          }
-        }
         delete ctx.session.meta.reviewTicketId;
         delete ctx.session.meta.edActionMode;
         ctx.session.meta.notice = `🔄 Билет №${ticketView.ticketNumber} отправлен на доработку!`;
@@ -209,18 +162,11 @@ export class EditorTicketReviewScreen implements BaseScreen {
     if (mode === 'replace' && ctx.message?.document && ticketId) {
       try {
         const doc = ctx.message.document;
-        const ext = ticketFileStorage.validateFileExtension(doc.file_name);
-
-        const ticketView = await editorService.getTicket(ctx.from!.id, ticketId);
-        if (!ticketView) throw new Error('Билет не найден');
-
-        const newVersion = await editorService.replaceTicket(ctx.from!.id, ticketId, ext);
-        await ticketFileStorage.saveTelegramDocument(
-          ctx.api,
+        const newVersion = await editorService.replaceTicketWithTelegramDocument(
+          ctx.from!.id,
+          ticketId,
           doc.file_id,
-          ticketView.subjectName,
-          ticketView.ticketNumber,
-          newVersion
+          doc.file_name
         );
 
         delete ctx.session.meta.edActionMode;

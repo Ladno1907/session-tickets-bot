@@ -1,10 +1,6 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
-import { bot } from '../../../bot.js';
-import { unlink } from 'node:fs/promises';
-import { ticketFileStorage } from '../../../storage/TicketFileStorage.js';
-import { messageManager } from '../../../managers/MessageManager.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
@@ -77,59 +73,21 @@ export class AdminTickFilesScreen implements BaseScreen {
       return this;
     }
 
-    if (data === 'files_dl:approved' || data === 'files_dl:all') {
+    if (data === 'files_dl:approved' || data === 'files_dl:all' || data === 'files_dl:zip_approved') {
       const subjectId = ctx.session.meta?.filesSubjectId;
       if (!subjectId || !ctx.from) return this;
 
-      const onlyApproved = data === 'files_dl:approved';
+      const mode = data.replace('files_dl:', '') as 'approved' | 'all' | 'zip_approved';
 
       try {
-        const { subjectName, files } = await chiefEditorService.getTicketFilesForSubject(
-          ctx.from.id,
-          subjectId,
-          onlyApproved
-        );
-
-        if (files.length === 0) {
-          ctx.session.meta.notice = `⚠️ По предмету «${escapeMarkdown(subjectName)}» подходящих файлов на диске не найдено.`;
-          return this;
-        }
-
-        const paths = files.map((f) => f.filePath);
-        await messageManager.sendMediaToOne(bot, ctx.from.id, paths);
-
-        ctx.session.meta.notice = `✅ Выгружено файлов по предмету «${escapeMarkdown(subjectName)}»: *${files.length}* шт.`;
+        const res = await chiefEditorService.sendTicketFilesToAdmin(ctx.from.id, subjectId, mode);
+        ctx.session.meta.notice =
+          mode === 'zip_approved'
+            ? `✅ Единый ZIP-архив по предмету «${escapeMarkdown(res.subjectName)}» отправлен (внутри *${res.filesCount}* билетов)!`
+            : `✅ Выгружено файлов по предмету «${escapeMarkdown(res.subjectName)}»: *${res.filesCount}* шт.`;
         return this;
       } catch (e: any) {
-        ctx.session.meta.notice = `❌ Ошибка выгрузки: ${e.message || e}`;
-        return this;
-      }
-    }
-
-     if (data === 'files_dl:zip_approved') {
-      const subjectId = ctx.session.meta?.filesSubjectId;
-      if (!subjectId || !ctx.from) return this;
-
-      try {
-        const { subjectName, files } = await chiefEditorService.getTicketFilesForSubject(
-          ctx.from.id,
-          subjectId,
-          true
-        );
-
-        if (files.length === 0) {
-          ctx.session.meta.notice = `⚠️ По предмету «${escapeMarkdown(subjectName)}» принятых файлов на диске не найдено.`;
-          return this;
-        }
-
-        const zipPath = await ticketFileStorage.createSubjectZipArchive(subjectName, files, 'Принятые');
-        await messageManager.sendMediaToOne(bot, ctx.from.id, zipPath);
-        await unlink(zipPath).catch(() => {});
-
-        ctx.session.meta.notice = `✅ Единый ZIP-архив по предмету «${escapeMarkdown(subjectName)}» отправлен (внутри *${files.length}* билетов)!`;
-        return this;
-      } catch (e: any) {
-        ctx.session.meta.notice = `❌ Ошибка создания архива: ${e.message || e}`;
+        ctx.session.meta.notice = `⚠️ ${e.message || e}`;
         return this;
       }
     }

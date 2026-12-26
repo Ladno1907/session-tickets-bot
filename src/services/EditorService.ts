@@ -1,3 +1,6 @@
+import { InputFile } from 'grammy';
+import { existsSync } from 'node:fs';
+import { bot } from '../bot.js';
 import { stageManager } from '../managers/StageManager.js';
 import { ProcessStage, TicketStatus } from '../types/entities.js';
 import type { TicketWithSubjectView } from '../database/repositories/TicketViewRepo.js';
@@ -7,6 +10,8 @@ import { editorRepository } from '../database/repositories/EditorRepo.js';
 import { ticketRepository } from '../database/repositories/TicketRepo.js';
 import { ticketViewRepository } from '../database/repositories/TicketViewRepo.js';
 import { ticketSheetRepository } from '../database/sheetRepositories/TicketSheetRepository.js';
+import { ticketFileStorage } from '../storage/TicketFileStorage.js';
+import { escapeMarkdown } from '../utils/format.js';
 
 import { compilationService } from './CompilationService.js';
 
@@ -100,6 +105,16 @@ export class EditorService {
       .updateTicketCellColor(ticketView.subjectName, ticketView.ticketNumber, TicketStatus.APPROVED)
       .catch((err) => console.error('Ошибка покраски ячейки в Sheets:', err));
 
+    if (ticketView.studentId) {
+      await bot.api
+        .sendMessage(
+          ticketView.studentId,
+          `✅ Ваш билет *№${ticketView.ticketNumber}* по предмету *${escapeMarkdown(ticketView.subjectName)}* принят редактором!`,
+          { parse_mode: 'Markdown' }
+        )
+        .catch(() => {});
+    }
+
     compilationService.convertApprovedTicketsForSubject(ticketView.subjectId).catch((err) => {
       console.error('EditorService: Ошибка фоновой конвертации билета в .md:', err);
     });
@@ -108,13 +123,13 @@ export class EditorService {
   }
 
   /**
-   * Возвращает билет студенту на доработку (`ON_REWORK`) с комментарием редактора
-   * и окрашивает ячейку студента в Google Sheets в жёлтый цвет.
+   * Возвращает билет студенту на доработку (`ON_REWORK`) с комментарием редактора,
+   * отправляет уведомление (с прикреплением файла решения) и окрашивает ячейку в Google Sheets в жёлтый.
    */
   async sendTicketForRework(
     editorTelegramId: number,
     ticketId: number,
-    comment?: string
+    comment: string
   ): Promise<TicketWithSubjectView> {
     const ticketView = await this.getTicket(editorTelegramId, ticketId);
     if (!ticketView || ticketView.status !== TicketStatus.ON_CHECK) {
@@ -124,21 +139,50 @@ export class EditorService {
     await this.ticketRepo.update(ticketId, {
       status: TicketStatus.ON_REWORK,
       updatedAt: new Date().toISOString(),
-      ...(comment !== undefined && { editorComment: comment }),
+      editorComment: comment,
     });
 
     await ticketSheetRepository
       .updateTicketCellColor(ticketView.subjectName, ticketView.ticketNumber, TicketStatus.ON_REWORK)
       .catch((err) => console.error('Ошибка покраски ячейки в Sheets:', err));
 
+    if (ticketView.studentId) {
+      const msgText =
+        `🔄 Ваш билет *№${ticketView.ticketNumber}* по предмету *${escapeMarkdown(ticketView.subjectName)}* отправлен на доработку.\n\n` +
+        `💬 *Комментарий редактора:* ${escapeMarkdown(comment)}`;
+
+      const filePath = this.getTicketFilePathIfExists(ticketView);
+
+      if (filePath) {
+        if (msgText.length <= 1024) {
+          await bot.api
+            .sendDocument(ticketView.studentId, new InputFile(filePath), {
+              caption: msgText,
+              parse_mode: 'Markdown',
+            })
+            .catch(() => {});
+        } else {
+          await bot.api.sendDocument(ticketView.studentId, new InputFile(filePath)).catch(() => {});
+          await bot.api.sendMessage(ticketView.studentId, msgText, { parse_mode: 'Markdown' }).catch(() => {});
+        }
+      } else {
+        await bot.api.sendMessage(ticketView.studentId, msgText, { parse_mode: 'Markdown' }).catch(() => {});
+      }
+    }
+
     return ticketView;
   }
 
   /**
-   * Инкрементирует версию файла билета и обновляет его расширение
-   * при замене документа редактором.
+   * Валидирует и сохраняет новый файл решения от редактора, увеличивая `fileVersion`.
    */
-  async replaceTicket(editorTelegramId: number, ticketId: number, fileExtension: string): Promise<number> {
+  async replaceTicketWithTelegramDocument(
+    editorTelegramId: number,
+    ticketId: number,
+    fileId: string,
+    fileName?: string
+  ): Promise<number> {
+    const ext = ticketFileStorage.validateFileExtension(fileName);
     const ticketView = await this.getTicket(editorTelegramId, ticketId);
     if (!ticketView) {
       throw new Error('Билет не найден или недоступен.');
@@ -146,13 +190,35 @@ export class EditorService {
 
     const newFileVersion = (ticketView.fileVersion ?? 0) + 1;
 
+    await ticketFileStorage.saveTelegramDocument(
+      bot.api,
+      fileId,
+      ticketView.subjectName,
+      ticketView.ticketNumber,
+      newFileVersion
+    );
+
     await this.ticketRepo.update(ticketId, {
       updatedAt: new Date().toISOString(),
       fileVersion: newFileVersion,
-      fileExtension,
+      fileExtension: ext,
     });
 
     return newFileVersion;
+  }
+
+  /**
+   * Возвращает путь к файлу решения на диске, если он существует, иначе `undefined`.
+   */
+  public getTicketFilePathIfExists(ticket: Pick<TicketWithSubjectView, 'subjectName' | 'ticketNumber' | 'fileVersion' | 'fileExtension'>): string | undefined {
+    if (!ticket.fileVersion || !ticket.fileExtension) return undefined;
+    const candidatePath = ticketFileStorage.getFilePath(
+      ticket.subjectName,
+      ticket.ticketNumber,
+      ticket.fileVersion,
+      ticket.fileExtension
+    );
+    return existsSync(candidatePath) ? candidatePath : undefined;
   }
 }
 

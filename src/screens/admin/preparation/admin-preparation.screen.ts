@@ -1,5 +1,4 @@
 import { InlineKeyboard } from 'grammy';
-import { bot } from '../../../bot.js';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { getDeadlinesText, getPreparationStatusText } from '../utils.js';
@@ -73,7 +72,7 @@ export class AdminPreparationScreen implements BaseScreen {
 
     if (data === 'confirm_deadlines') {
       try {
-        await chiefEditorService.startRegistrationStage(ctx.from!.id, bot);
+      await chiefEditorService.startRegistrationStage(ctx.from!.id);
         ctx.session.meta = {};
         ctx.session.meta.notice = '🚀 Этап регистрации успешно запущен!';
         return new AdminRegistrationScreen();
