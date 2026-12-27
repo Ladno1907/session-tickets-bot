@@ -4,6 +4,7 @@ import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { TicketStatus } from '../../../types/entities.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { userManagementService } from '../../../services/UserManagementService.js';
 import { ticketFileStorage } from '../../../storage/TicketFileStorage.js';
 import { paginateItems, appendPaginationButtons } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
@@ -108,7 +109,7 @@ export class AdminTickTicketsScreen implements BaseScreen {
     // -----------------------------------------------------------------------
     if (mode === 'pick_student' || mode === 'pick_editor') {
       const isStudent = mode === 'pick_student';
-      const users = await chiefEditorService.getAllRegisteredUsers(ctx.from.id);
+      const users = await userManagementService.getAllRegisteredUsers(ctx.from.id);
 
       let text = isStudent
         ? `👤 *Назначение студента на билет*\n\nВыберите участника кнопкой ниже или введите его *Фамилию / Имя* текстом:`
@@ -333,7 +334,7 @@ export class AdminTickTicketsScreen implements BaseScreen {
     // Поиск участника по ФИО текстом в режиме pick_student / pick_editor
     if ((mode === 'pick_student' || mode === 'pick_editor') && ctx.message?.text && ticketId) {
       const query = ctx.message.text.trim().toLowerCase();
-      const users = await chiefEditorService.getAllRegisteredUsers(ctx.from.id);
+      const users = await userManagementService.getAllRegisteredUsers(ctx.from.id);
       const found = users.find((u) => u.name.toLowerCase().includes(query));
       if (!found) {
         ctx.session.meta.notice = `⚠️ Пользователь «${escapeMarkdown(ctx.message.text)}» не найден в базе. Выберите из списка или введите точнее:`;

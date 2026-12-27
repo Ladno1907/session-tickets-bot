@@ -6,7 +6,7 @@ import { AdminPrepDateInputScreen } from './admin-prep-date-input.screen.js';
 import { AdminPrepLoadSubjectsScreen } from './admin-prep-load-subjects.screen.js';
 import { AdminPrepDeleteSubjectScreen } from './admin-prep-delete-subject.screen.js';
 import { AdminRegistrationScreen } from '../registration/admin-registration.screen.js';
-import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { stageControlService } from '../../../services/StageControlService.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
 
 /**
@@ -72,7 +72,7 @@ export class AdminPreparationScreen implements BaseScreen {
 
     if (data === 'confirm_deadlines') {
       try {
-      await chiefEditorService.startRegistrationStage(ctx.from!.id);
+      await stageControlService.startRegistrationStage(ctx.from!.id);
         ctx.session.meta = {};
         ctx.session.meta.notice = '🚀 Этап регистрации успешно запущен!';
         return new AdminRegistrationScreen();

@@ -7,7 +7,7 @@ import { migrate } from './database/migrate.js';
 import { sqliteSessionAdapter } from './database/adapters/SQLiteSessionAdapter.js';
 import { stageManager } from './managers/StageManager.js';
 import { messageManager } from './managers/MessageManager.js';
-import { chiefEditorService } from './services/ChiefEditorService.js';
+import { stageControlService } from './services/StageControlService.js';
 import { studentService } from './services/StudentService.js';
 import { screenFactory } from './screens/screenFactory.js';
 
@@ -20,7 +20,7 @@ export const bot = new Bot<MyContext, MyApi>(config.botToken);
 async function runBot(): Promise<void> {
   try {
     await migrate();
-    await chiefEditorService.syncChiefEditors(config.chiefEditorIds);
+    await stageControlService.syncChiefEditors(config.chiefEditorIds);
 
     // =======================================================================
     // MIDDLEWARE: АВТО-MARKDOWN И СЕССИИ В SQLITE

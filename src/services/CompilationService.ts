@@ -17,7 +17,7 @@ import {
   type SubjectCompilationManifest,
 } from '../storage/CompilationStorage.js';
 import { escapeMarkdown } from '../utils/format.js';
-import { chiefEditorService } from './ChiefEditorService.js';
+import { stageControlService } from './StageControlService.js';
 import { documentConverterService } from './DocumentConverterService.js';
 import { documentBuilderService, type BuiltOutputFiles } from './DocumentBuilderService.js';
 
@@ -417,7 +417,7 @@ export class CompilationService {
     mdFilePath: string,
     targetSubjectId?: number
   ): Promise<{ subjectId: number; subjectName: string; questionsCount: number; isNewSubject: boolean }> {
-    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+    if (!stageControlService.isAdmin(adminTelegramId)) {
       throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
     }
 
@@ -578,7 +578,7 @@ export class CompilationService {
     adminTelegramId: number,
     subjectId: number
   ): Promise<{ subjectName: string; sentRecipients: number; filesCount: number }> {
-    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+    if (!stageControlService.isAdmin(adminTelegramId)) {
       throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
     }
 
@@ -630,7 +630,7 @@ export class CompilationService {
   }
 
   public async sendDraftsZipToAdmin(adminTelegramId: number, subjectId: number): Promise<void> {
-    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+    if (!stageControlService.isAdmin(adminTelegramId)) {
       throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
     }
     const zipPath = await this.exportDraftsZip(subjectId);
@@ -642,7 +642,7 @@ export class CompilationService {
   }
 
   public async sendQuestionsMarkdownToAdmin(adminTelegramId: number, subjectId: number): Promise<void> {
-    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+    if (!stageControlService.isAdmin(adminTelegramId)) {
       throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
     }
     const qPath = await this.exportQuestionsMarkdown(subjectId);
@@ -654,7 +654,7 @@ export class CompilationService {
     subjectId: number,
     files?: BuiltOutputFiles
   ): Promise<number> {
-    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+    if (!stageControlService.isAdmin(adminTelegramId)) {
       throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
     }
     const candidates = files
@@ -674,7 +674,7 @@ export class CompilationService {
     subjectId: number,
     ticketNumber: number
   ): Promise<void> {
-    if (!chiefEditorService.isAdmin(adminTelegramId)) {
+    if (!stageControlService.isAdmin(adminTelegramId)) {
       throw new Error('Доступ запрещен. Пользователь не является главным редактором.');
     }
     const shortPath = compilationStorage.getShortMarkdownPath(subjectId, ticketNumber);

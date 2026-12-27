@@ -1,7 +1,7 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
-import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { stageControlService } from '../../../services/StageControlService.js';
 import { AdminPreparationScreen } from './admin-preparation.screen.js';
 
 /**
@@ -58,7 +58,7 @@ export class AdminPrepDateInputScreen implements BaseScreen {
         const [year, month, day] = input.split('-').map(Number);
         const isoDate = new Date(Date.UTC(year, month - 1, day, 20, 0, 0, 0)).toISOString();
 
-        await chiefEditorService.setDeadlines(ctx.from!.id, {
+        await stageControlService.setDeadlines(ctx.from!.id, {
           [targetField]: isoDate,
         });
 

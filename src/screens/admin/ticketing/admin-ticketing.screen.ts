@@ -5,6 +5,8 @@ import { ProcessStage } from '../../../types/entities.js';
 import { getDeadlinesText } from '../utils.js';
 import { stageManager } from '../../../managers/StageManager.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { backupService } from '../../../services/BackupService.js';
+import { stageControlService } from '../../../services/StageControlService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTickFilesScreen } from './admin-tick-files.screen.js';
 import { AdminTickBroadcastScreen } from './admin-tick-broadcast.screen.js';
@@ -90,7 +92,7 @@ export class AdminTicketingScreen implements BaseScreen {
 
     if (data === 'admin_dl_backup') {
       try {
-        await chiefEditorService.sendFullBackupToAdmin(ctx.from!.id);
+        await backupService.sendFullBackupToAdmin(ctx.from!.id);
         ctx.session.meta.notice = '✅ Полный бэкап (`storage.db` + `data/`) отправлен в чат!';
       } catch (e: any) {
         ctx.session.meta.notice = `❌ Ошибка создания бэкапа: ${e.message || e}`;
@@ -100,7 +102,7 @@ export class AdminTicketingScreen implements BaseScreen {
 
     if (data === 'tick_adm:finish') {
       try {
-        await chiefEditorService.startNextStage(ctx.from!.id);
+        await stageControlService.startNextStage(ctx.from!.id);
         ctx.session.meta = {};
         ctx.session.meta.notice = '🏁 Основной срок сдачи зафиксирован (этап FINISHED). Сдача и проверка билетов остаются открытыми.';
         return this;
@@ -112,7 +114,7 @@ export class AdminTicketingScreen implements BaseScreen {
 
     if (data === 'admin_dl_feedback') {
       try {
-        await chiefEditorService.sendFeedbackLogToAdmin(ctx.from!.id);
+        await backupService.sendFeedbackLogToAdmin(ctx.from!.id);
         ctx.session.meta.notice = '✅ Журнал обратной связи (`feedback.md`) отправлен в чат!';
       } catch (e: any) {
         ctx.session.meta.notice = `⚠️ ${e.message || e}`;

@@ -1,7 +1,8 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
-import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { stageControlService } from '../../../services/StageControlService.js';
+import { userManagementService } from '../../../services/UserManagementService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { paginateItems, appendPaginationButtons } from '../../pagination.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
@@ -62,7 +63,7 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
     // РЕЖИМ 3: УПРАВЛЕНИЕ МЕТКАМИ ПРОСРОЧЕК И СПИСОК НА ОТЧИСЛЕНИЕ
     // -----------------------------------------------------------------------
     if (mode === 'misses') {
-      const students = await chiefEditorService.getStudentsMissesList(ctx.from.id);
+      const students = await userManagementService.getStudentsMissesList(ctx.from.id);
       const expulsionCandidates = students.filter((s) => s.missedDeadlines >= 2);
 
       text = `🚨 *Метки просрочек и кандидаты на отчисление*\n\n`;
@@ -116,7 +117,7 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
     // РЕЖИМ 4: ОБЗОР ШКАЛЫ ДЕДЛАЙНОВ, ТУМБЛЕРОВ И ТЕКУЩИХ ДОЛЖНИКОВ
     // -----------------------------------------------------------------------
     const { timeline, settings, nextPoint, currentDebtors } =
-      await chiefEditorService.getCheckpointsOverview(ctx.from.id);
+      await stageControlService.getCheckpointsOverview(ctx.from.id);
 
     text = `⏱ *Промежуточные дедлайны и контроль сдачи*\n\n` +
            `⚙️ *Автоматика:*\n` +
@@ -208,18 +209,18 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
       }
 
       if (data === 'dl:toggle_remind') {
-        await chiefEditorService.toggleCheckpointSetting(ctx.from.id, 'autoRemind');
+        await stageControlService.toggleCheckpointSetting(ctx.from.id, 'autoRemind');
         return this;
       }
 
       if (data === 'dl:toggle_penalize') {
-        await chiefEditorService.toggleCheckpointSetting(ctx.from.id, 'autoPenalize');
+        await stageControlService.toggleCheckpointSetting(ctx.from.id, 'autoPenalize');
         return this;
       }
 
       if (data.startsWith('dl:del:')) {
         const [, , rawId] = data.split(':');
-        await chiefEditorService.removeCheckpoint(ctx.from.id, parseInt(rawId, 10));
+        await stageControlService.removeCheckpoint(ctx.from.id, parseInt(rawId, 10));
         ctx.session.meta.notice = '🗑 Промежуточный дедлайн удалён.';
         return this;
       }
@@ -234,14 +235,14 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
         const [, rawUid, rawDelta] = data.split(':');
         const targetUid = parseInt(rawUid, 10);
         const delta = parseInt(rawDelta, 10);
-        await chiefEditorService.adjustUserMissedDeadlines(ctx.from.id, targetUid, delta);
+        await userManagementService.adjustUserMissedDeadlines(ctx.from.id, targetUid, delta);
         return this;
       }
 
       if (data.startsWith('dl_expel_ask:')) {
         const [, rawUid] = data.split(':');
         const targetUid = parseInt(rawUid, 10);
-        const students = await chiefEditorService.getStudentsMissesList(ctx.from.id);
+        const students = await userManagementService.getStudentsMissesList(ctx.from.id);
         const found = students.find((s) => s.telegramId === targetUid);
 
         ctx.session.meta.expelTargetUid = targetUid;
@@ -255,7 +256,7 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
         const targetUid = parseInt(rawUid, 10);
 
         try {
-          const res = await chiefEditorService.expelStudent(ctx.from.id, targetUid);
+          const res = await userManagementService.expelStudent(ctx.from.id, targetUid);
           delete ctx.session.meta.expelTargetUid;
           delete ctx.session.meta.expelTargetName;
           ctx.session.meta.dlMode = 'misses';
@@ -280,7 +281,7 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
       try {
         const [year, month, day] = input.split('-').map(Number);
         const isoDate = new Date(Date.UTC(year, month - 1, day, 20, 0, 0, 0)).toISOString();
-        await chiefEditorService.addCheckpoint(ctx.from.id, isoDate);
+        await stageControlService.addCheckpoint(ctx.from.id, isoDate);
         ctx.session.meta.dlMode = 'overview';
         ctx.session.meta.notice = `✅ Промежуточный дедлайн на *${input} 23:00 МСК* добавлен!`;
         return this;

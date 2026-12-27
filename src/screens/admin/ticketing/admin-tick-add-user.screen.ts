@@ -1,9 +1,9 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
-import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
+import { userManagementService } from '../../../services/UserManagementService.js';
 
 /**
  * Экран ручного добавления нового участника в БД по Telegram ID и ФИО.
@@ -52,7 +52,7 @@ export class AdminTickAddUserScreen implements BaseScreen {
       }
 
       try {
-        await chiefEditorService.addManualUser(ctx.from.id, targetUid, fullName);
+        await userManagementService.addManualUser(ctx.from.id, targetUid, fullName);
         ctx.session.meta.notice = `✅ Участник *${escapeMarkdown(fullName)}* (\`${targetUid}\`) добавлен в базу!`;
         return new AdminTicketingScreen();
       } catch (e: any) {

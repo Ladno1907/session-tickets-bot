@@ -2,6 +2,7 @@ import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { userManagementService } from '../../../services/UserManagementService.js';
 import { AdminRegSelectSubjectScreen } from './admin-reg-select-subject.screen.js';
 import { AdminRegEditorFioInputScreen } from './admin-reg-editor-fio-input.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
@@ -30,8 +31,8 @@ export class AdminRegSubjectEditorsScreen implements BaseScreen {
       };
     }
 
-    const editors = await chiefEditorService.getEditorsForSubject(ctx.from.id, subjectId);
-    const requests = await chiefEditorService.getEditorRequestsForSubject(ctx.from.id, subjectId);
+    const editors = await userManagementService.getEditorsForSubject(ctx.from.id, subjectId);
+    const requests = await userManagementService.getEditorRequestsForSubject(ctx.from.id, subjectId);
 
     let text = `👑 *Редакторы предмета: ${escapeMarkdown(currentSub.subjectName)}*\n\n`;
 

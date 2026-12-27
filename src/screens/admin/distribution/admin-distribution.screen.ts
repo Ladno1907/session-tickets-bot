@@ -2,7 +2,7 @@ import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { getDeadlinesText } from '../utils.js';
-import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { stageControlService } from '../../../services/StageControlService.js';
 import { AdminDistStatsScreen } from './admin-dist-stats.screen.js';
 import { AdminDistSubjectsScreen } from './admin-dist-subjects.screen.js';
 import { AdminTicketingScreen } from '../ticketing/admin-ticketing.screen.js';
@@ -57,7 +57,7 @@ export class AdminDistributionScreen implements BaseScreen {
 
     if (data === 'dist_menu:start_ticketing') {
       try {
-        await chiefEditorService.startNextStage(ctx.from!.id);
+        await stageControlService.startNextStage(ctx.from!.id);
         ctx.session.meta = {};
         ctx.session.meta.notice = '🚀 Этап подготовки и проверки билетов успешно запущен для всех участников!';
         return new AdminTicketingScreen();

@@ -2,6 +2,7 @@ import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { userManagementService } from '../../../services/UserManagementService.js';
 import { AdminDistributionScreen } from './admin-distribution.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 
@@ -14,8 +15,8 @@ export class AdminDistStatsScreen implements BaseScreen {
   async render(ctx: MyContext, notice?: string): Promise<RenderResult> {
     if (!ctx.from) throw new Error('Пользователь не найден.');
 
-    const activeStats = await chiefEditorService.getRegistrationStats(ctx.from.id);
-    const detailedStats = await chiefEditorService.getSubjectsDetailedStats(ctx.from.id);
+    const activeStats = await userManagementService.getRegistrationStats(ctx.from.id);
+    const detailedStats = await userManagementService.getSubjectsDetailedStats(ctx.from.id);
     const prepStats = await chiefEditorService.getPreparationStats(ctx.from.id);
 
     const ticketsMap = new Map(prepStats.map((p) => [p.subjectId, p.ticketsCount]));

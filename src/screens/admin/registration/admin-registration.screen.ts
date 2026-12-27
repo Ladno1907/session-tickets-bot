@@ -2,7 +2,8 @@ import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { getDeadlinesText, getRegistrationStatusText } from '../utils.js';
-import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { stageControlService } from '../../../services/StageControlService.js';
+import { userManagementService } from '../../../services/UserManagementService.js';
 import { AdminRegSelectSubjectScreen } from './admin-reg-select-subject.screen.js';
 import { AdminDistributionScreen } from '../distribution/admin-distribution.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
@@ -65,7 +66,7 @@ export class AdminRegistrationScreen implements BaseScreen {
         throw new Error('Критическая ошибка: не удалось определить пользователя в контексте grammY.');
       }
 
-      const users = await chiefEditorService.getAllRegisteredUsers(ctx.from.id);
+      const users = await userManagementService.getAllRegisteredUsers(ctx.from.id);
       let text = `📋 *Все зарегистрированные пользователи*:\n\n`;
       if (users.length === 0) {
         text += `❌ В системе пока нет пользователей.`;
@@ -83,7 +84,7 @@ export class AdminRegistrationScreen implements BaseScreen {
         throw new Error('Критическая ошибка: не удалось определить пользователя в контексте grammY.');
       }
 
-      const grouped = await chiefEditorService.getAllEditorsGroupedBySubject(ctx.from.id);
+      const grouped = await userManagementService.getAllEditorsGroupedBySubject(ctx.from.id);
       let text = `👑 *Список назначенных редакторов*:\n\n`;
       let hasEditors = false;
       grouped.forEach((g) => {
@@ -106,7 +107,7 @@ export class AdminRegistrationScreen implements BaseScreen {
 
     if (data === 'stop_registration') {
       try {
-        await chiefEditorService.startNextStage(ctx.from!.id);
+        await stageControlService.startNextStage(ctx.from!.id);
 
         ctx.session.meta = {};
         ctx.session.meta.notice = '✅ Этап регистрации успешно закрыт! Процесс переведен на этап распределения билетов.';

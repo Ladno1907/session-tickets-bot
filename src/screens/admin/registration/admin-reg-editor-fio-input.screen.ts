@@ -1,7 +1,7 @@
 import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
-import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { userManagementService } from '../../../services/UserManagementService.js';
 import { AdminRegSelectSubjectScreen } from './admin-reg-select-subject.screen.js';
 import { AdminRegSubjectEditorsScreen } from './admin-reg-subject-editors.screen.js';
 
@@ -62,14 +62,14 @@ export class AdminRegEditorFioInputScreen implements BaseScreen {
           return new AdminRegSelectSubjectScreen();
         }
 
-        const allUsers = await chiefEditorService.getAllRegisteredUsers(ctx.from.id);
+        const allUsers = await userManagementService.getAllRegisteredUsers(ctx.from.id);
         let success = 0;
         const missed: string[] = [];
 
         for (const rawName of items) {
           const found = allUsers.find((u) => u.name.toLowerCase().includes(rawName.toLowerCase()));
           if (found) {
-            await chiefEditorService.manageEditor(ctx.from.id, found.telegramId, subjectId, type);
+            await userManagementService.manageEditor(ctx.from.id, found.telegramId, subjectId, type);
             success++;
           } else {
             missed.push(rawName);

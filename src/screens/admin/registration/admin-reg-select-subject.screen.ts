@@ -2,6 +2,7 @@ import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { userManagementService } from '../../../services/UserManagementService.js';
 import { AdminRegistrationScreen } from './admin-registration.screen.js';
 import { AdminRegSubjectEditorsScreen } from './admin-reg-subject-editors.screen.js';
 import { AdminRegLoadSubjectsScreen } from './admin-reg-load-subjects.screen.js';
@@ -95,7 +96,7 @@ export class AdminRegSelectSubjectScreen implements BaseScreen {
       ctx.session.meta.targetSubjectId = subjectId;
 
       if (action === 'view_students') {
-        const students = await chiefEditorService.getUsersOnSubject(ctx.from.id, subjectId);
+        const students = await userManagementService.getUsersOnSubject(ctx.from.id, subjectId);
         let text = `📚 *Студенты, выбравшие этот предмет*:\n\n`;
 
         if (students.length === 0) {

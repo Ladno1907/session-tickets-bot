@@ -1,11 +1,13 @@
 import { chiefEditorService } from '../../services/ChiefEditorService.js';
+import { stageControlService } from '../../services/StageControlService.js';
+import { userManagementService } from '../../services/UserManagementService.js';
 import { escapeMarkdown } from '../../utils/format.js';
 
 /**
  * Формирует текстовый блок с текущими установленными дедлайнами всех этапов.
  */
 export async function getDeadlinesText(chiefEditorTelegramId: number): Promise<string> {
-  const cfg = await chiefEditorService.getDeadlines(chiefEditorTelegramId);
+  const cfg = await stageControlService.getDeadlines(chiefEditorTelegramId);
 
   const reg = cfg?.registrationEnd ? new Date(cfg.registrationEnd).toLocaleDateString() : '❌ Не установлена';
   const dist = cfg?.distributionEnd ? new Date(cfg.distributionEnd).toLocaleDateString() : '❌ Не установлена';
@@ -34,7 +36,7 @@ export async function getPreparationStatusText(chiefEditorTelegramId: number): P
  * Формирует текстовую сводку активности участников на этапе регистрации.
  */
 export async function getRegistrationStatusText(chiefEditorTelegramId: number): Promise<string> {
-  const stats = await chiefEditorService.getRegistrationStats(chiefEditorTelegramId);
+  const stats = await userManagementService.getRegistrationStats(chiefEditorTelegramId);
 
   return `📝 *Этап регистрации участников*\n\n` +
          `👥 *Текущая активность*:\n` +

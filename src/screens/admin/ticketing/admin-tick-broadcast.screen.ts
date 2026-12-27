@@ -2,6 +2,8 @@ import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import { stageControlService } from '../../../services/StageControlService.js';
+import { userManagementService } from '../../../services/UserManagementService.js';
 import { broadcastService } from '../../../services/BroadcastService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
@@ -73,7 +75,7 @@ export class AdminTickBroadcastScreen implements BaseScreen {
       }
       keyboard.text('⬅️ Назад', 'bc_act:reset');
     } else if (step === 'select_fio') {
-      const users = await chiefEditorService.getAllRegisteredUsers(ctx.from.id);
+      const users = await userManagementService.getAllRegisteredUsers(ctx.from.id);
       text += `👤 *Выборочная рассылка по ФИ*\n\n` +
               `Введите *номера из списка* или *Фамилии / Имена* через запятую:\n\n`;
 
@@ -184,7 +186,7 @@ export class AdminTickBroadcastScreen implements BaseScreen {
         }
 
         if (mode === 'debtors') {
-          const { nextPoint, currentDebtors } = await chiefEditorService.getCheckpointsOverview(ctx.from.id);
+          const { nextPoint, currentDebtors } = await stageControlService.getCheckpointsOverview(ctx.from.id);
           if (!nextPoint || currentDebtors.length === 0) {
             ctx.session.meta.notice = '🎉 Должников по текущему дедлайну не найдено!';
             return this;
