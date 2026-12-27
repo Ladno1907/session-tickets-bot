@@ -47,12 +47,15 @@ export function paginateItems<T>(
   }
 
   const totalPages = pages.length;
-  let page = Number(ctx.session.meta?.[pageKey] ?? 0);
+  if (!ctx.session.meta.pagination) {
+    ctx.session.meta.pagination = {};
+  }
+  let page = Number(ctx.session.meta.pagination[pageKey] ?? 0);
   if (isNaN(page)) page = 0;
 
   // Зацикливание индекса страницы (Loop)
   page = ((page % totalPages) + totalPages) % totalPages;
-  ctx.session.meta[pageKey] = page;
+  ctx.session.meta.pagination[pageKey] = page;
 
   return {
     pageItems: pages[page],
@@ -81,5 +84,14 @@ export function appendPaginationButtons(
     .text(`📄 ${page + 1} / ${totalPages}`, 'noop')
     .text('След. ➡️', `${prefix}:${nextPage}`)
     .row();
+}
+
+export function setPaginationPage(ctx: MyContext, pageKey: string, page: number): void {
+  if (!ctx.session.meta.pagination) ctx.session.meta.pagination = {};
+  ctx.session.meta.pagination[pageKey] = page;
+}
+
+export function clearPaginationPage(ctx: MyContext, pageKey: string): void {
+  if (ctx.session.meta.pagination) delete ctx.session.meta.pagination[pageKey];
 }
 

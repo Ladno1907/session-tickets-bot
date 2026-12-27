@@ -5,8 +5,7 @@ import { MyContext } from '../../../types/context.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { compilationService } from '../../../services/CompilationService.js';
 import { compilationStorage } from '../../../storage/CompilationStorage.js';
-import { TicketStatus } from '../../../types/entities.js';
-import { paginateItems, appendPaginationButtons } from '../../pagination.js';
+import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
 
@@ -312,7 +311,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
       if (data === 'comp:to_subjects') {
         delete ctx.session.meta.compSubjectId;
         delete ctx.session.meta.compTicketNum;
-        delete ctx.session.meta.comp_list_page;
+        clearPaginationPage(ctx, 'comp_list_page');
         ctx.session.meta.compMode = 'subjects';
         return this;
       }
@@ -352,7 +351,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
       }
 
       if (data.startsWith('comp_pg:')) {
-        ctx.session.meta.comp_list_page = parseInt(data.split(':')[1], 10);
+        setPaginationPage(ctx, 'comp_list_page', parseInt(data.split(':')[1], 10));
         return this;
       }
 
@@ -586,7 +585,7 @@ export class AdminTickCompilationScreen implements BaseScreen {
     delete ctx.session.meta.compMode;
     delete ctx.session.meta.compSubjectId;
     delete ctx.session.meta.compTicketNum;
-    delete ctx.session.meta.comp_list_page;
+    clearPaginationPage(ctx, 'comp_list_page');
   }
 }
 

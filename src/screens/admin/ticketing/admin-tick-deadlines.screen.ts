@@ -4,7 +4,7 @@ import { MyContext } from '../../../types/context.js';
 import { stageControlService } from '../../../services/StageControlService.js';
 import { userManagementService } from '../../../services/UserManagementService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
-import { paginateItems, appendPaginationButtons } from '../../pagination.js';
+import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
 
 type DeadlinesMode = 'overview' | 'add_date' | 'misses' | 'confirm_expel';
@@ -186,7 +186,7 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
 
       if (data === 'dl:back') {
         delete ctx.session.meta.dlMode;
-        delete ctx.session.meta.dl_misses_page;
+        clearPaginationPage(ctx, 'dl_misses_page');
         return new AdminTicketingScreen();
       }
 
@@ -199,7 +199,7 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
         delete ctx.session.meta.expelTargetUid;
         delete ctx.session.meta.expelTargetName;
         ctx.session.meta.dlMode = 'misses';
-        ctx.session.meta.dl_misses_page = 0;
+        setPaginationPage(ctx, 'dl_misses_page', 0);
         return this;
       }
 
@@ -227,7 +227,7 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
 
       if (data.startsWith('dl_misses_pg:')) {
         const [, rawPage] = data.split(':');
-        ctx.session.meta.dl_misses_page = parseInt(rawPage, 10);
+        setPaginationPage(ctx, 'dl_misses_page', parseInt(rawPage, 10));
         return this;
       }
 

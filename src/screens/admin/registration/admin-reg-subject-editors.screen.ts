@@ -23,7 +23,7 @@ export class AdminRegSubjectEditorsScreen implements BaseScreen {
     const subjects = await chiefEditorService.getAllSubjects(ctx.from.id);
     const currentSub = subjects.find((s) => s.subjectId === subjectId);
 
-    if (!currentSub) {
+    if (!subjectId || !currentSub) {
       return {
         displayType: 'main_menu',
         text: '❌ Ошибка: Предмет потерян.',
@@ -83,7 +83,7 @@ export class AdminRegSubjectEditorsScreen implements BaseScreen {
     }
 
     if (data.startsWith('editor_action:')) {
-      ctx.session.meta.editorInputType = data.split(':')[1];
+      ctx.session.meta.editorInputType = data.split(':')[1] as 'assign' | 'unassign';
       return new AdminRegEditorFioInputScreen();
     }
 

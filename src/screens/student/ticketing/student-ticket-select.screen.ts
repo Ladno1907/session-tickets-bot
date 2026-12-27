@@ -5,7 +5,7 @@ import { TicketStatus } from '../../../types/entities.js';
 import { studentService } from '../../../services/StudentService.js';
 import { StudentTicketingScreen } from './student-ticketing.screen.js';
 import { StudentTicketSubmitScreen } from './student-ticket-submit.screen.js';
-import { paginateItems, appendPaginationButtons } from '../../pagination.js';
+import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
 
 /**
  * Экран выбора билета для отправки решения (отображает только несданные билеты и билеты на доработке).
@@ -77,18 +77,18 @@ export class StudentTicketSelectScreen implements BaseScreen {
     if (data === 'noop') return null;
 
     if (data.startsWith('st_sel_page:')) {
-      ctx.session.meta.st_sel_page = parseInt(data.split(':')[1], 10);
+      setPaginationPage(ctx, 'st_sel_page', parseInt(data.split(':')[1], 10));
       return this;
     }
 
     if (data === 'st_sub_pick:back') {
-      delete ctx.session.meta.st_sel_page;
+      clearPaginationPage(ctx, 'st_sel_page');
       return new StudentTicketingScreen();
     }
 
     if (data.startsWith('st_sub_pick:')) {
       const ticketId = parseInt(data.split(':')[1], 10);
-      delete ctx.session.meta.st_sel_page;
+      clearPaginationPage(ctx, 'st_sel_page');
       ctx.session.meta.targetTicketId = ticketId;
       return new StudentTicketSubmitScreen();
     }

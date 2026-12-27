@@ -101,7 +101,7 @@ export class AdminRegistrationScreen implements BaseScreen {
     }
 
     if (data.startsWith('reg_sub_action:')) {
-      ctx.session.meta.subjectAction = data.split(':')[1];
+      ctx.session.meta.subjectAction = data.split(':')[1] as 'view_students' | 'manage_editors' | 'manage_subjects';
       return new AdminRegSelectSubjectScreen();
     }
 

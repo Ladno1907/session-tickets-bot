@@ -4,7 +4,7 @@ import { MyContext } from '../../../types/context.js';
 import { TicketStatus } from '../../../types/entities.js';
 import { studentService } from '../../../services/StudentService.js';
 import { StudentTicketSelectScreen } from './student-ticket-select.screen.js';
-import { paginateItems, appendPaginationButtons } from '../../pagination.js';
+import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
 
@@ -82,14 +82,14 @@ export class StudentTicketingScreen implements BaseScreen {
     if (data === 'noop') return null;
 
     if (data.startsWith('st_page:')) {
-      ctx.session.meta.st_tickets_page = parseInt(data.split(':')[1], 10);
+      setPaginationPage(ctx, 'st_tickets_page', parseInt(data.split(':')[1], 10));
       return this;
     }
 
     if (data === 'st_tick:refresh') return this;
 
     if (data === 'st_tick:select') {
-      delete ctx.session.meta.st_sel_page;
+      clearPaginationPage(ctx, 'st_sel_page');
       return new StudentTicketSelectScreen();
     }
 

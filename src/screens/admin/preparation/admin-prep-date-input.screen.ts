@@ -19,7 +19,7 @@ export class AdminPrepDateInputScreen implements BaseScreen {
       ticketingEnd: 'окончания подготовки (билетов)',
     };
 
-    const name = fieldNames[targetField] || 'дедлайна';
+    const name = (targetField && fieldNames[targetField]) || 'дедлайна';
     let text = `✏️ Введите дату ${name} в формате \`YYYY-MM-DD\`:`;
 
     if (notice) {

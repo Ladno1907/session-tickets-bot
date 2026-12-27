@@ -6,7 +6,7 @@ import { TicketStatus } from '../../../types/entities.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { userManagementService } from '../../../services/UserManagementService.js';
 import { ticketFileStorage } from '../../../storage/TicketFileStorage.js';
-import { paginateItems, appendPaginationButtons } from '../../pagination.js';
+import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
 
@@ -235,7 +235,7 @@ export class AdminTickTicketsScreen implements BaseScreen {
       if (data === 'adm_tk:to_subjects') {
         delete ctx.session.meta.admTkSubjectId;
         delete ctx.session.meta.admTkTicketId;
-        delete ctx.session.meta.adm_tk_list_page;
+        clearPaginationPage(ctx, 'adm_tk_list_page');
         ctx.session.meta.admTkMode = 'subjects';
         return this;
       }
@@ -247,7 +247,7 @@ export class AdminTickTicketsScreen implements BaseScreen {
       }
 
       if (data === 'adm_tk:back_to_card') {
-        delete ctx.session.meta.adm_tk_user_page;
+        clearPaginationPage(ctx, 'adm_tk_user_page');
         ctx.session.meta.admTkMode = 'card';
         return this;
       }
@@ -255,14 +255,14 @@ export class AdminTickTicketsScreen implements BaseScreen {
       if (data.startsWith('adm_tk_sub:')) {
         const [, rawSubId] = data.split(':');
         ctx.session.meta.admTkSubjectId = parseInt(rawSubId, 10);
-        ctx.session.meta.adm_tk_list_page = 0;
+        setPaginationPage(ctx, 'adm_tk_list_page', 0);
         ctx.session.meta.admTkMode = 'list';
         return this;
       }
 
       if (data.startsWith('adm_tk_pg:')) {
         const [, rawPage] = data.split(':');
-        ctx.session.meta.adm_tk_list_page = parseInt(rawPage, 10);
+        setPaginationPage(ctx, 'adm_tk_list_page', parseInt(rawPage, 10));
         return this;
       }
 
@@ -274,20 +274,20 @@ export class AdminTickTicketsScreen implements BaseScreen {
       }
 
       if (data === 'adm_tk:pick_student') {
-        ctx.session.meta.adm_tk_user_page = 0;
+        setPaginationPage(ctx, 'adm_tk_user_page', 0);
         ctx.session.meta.admTkMode = 'pick_student';
         return this;
       }
 
       if (data === 'adm_tk:pick_editor') {
-        ctx.session.meta.adm_tk_user_page = 0;
+        setPaginationPage(ctx, 'adm_tk_user_page', 0);
         ctx.session.meta.admTkMode = 'pick_editor';
         return this;
       }
 
       if (data.startsWith('adm_tk_upg:')) {
         const [, rawPage] = data.split(':');
-        ctx.session.meta.adm_tk_user_page = parseInt(rawPage, 10);
+        setPaginationPage(ctx, 'adm_tk_user_page', parseInt(rawPage, 10));
         return this;
       }
 
@@ -305,7 +305,7 @@ export class AdminTickTicketsScreen implements BaseScreen {
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
         }
-        delete ctx.session.meta.adm_tk_user_page;
+        clearPaginationPage(ctx, 'adm_tk_user_page');
         ctx.session.meta.admTkMode = 'card';
         return this;
       }
@@ -351,7 +351,7 @@ export class AdminTickTicketsScreen implements BaseScreen {
       } catch (e: any) {
         ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
       }
-      delete ctx.session.meta.adm_tk_user_page;
+      clearPaginationPage(ctx, 'adm_tk_user_page');
       ctx.session.meta.admTkMode = 'card';
       return this;
     }
@@ -372,7 +372,7 @@ export class AdminTickTicketsScreen implements BaseScreen {
     delete ctx.session.meta.admTkMode;
     delete ctx.session.meta.admTkSubjectId;
     delete ctx.session.meta.admTkTicketId;
-    delete ctx.session.meta.adm_tk_list_page;
-    delete ctx.session.meta.adm_tk_user_page;
+    clearPaginationPage(ctx, 'adm_tk_list_page');
+    clearPaginationPage(ctx, 'adm_tk_user_page');
   }
 }

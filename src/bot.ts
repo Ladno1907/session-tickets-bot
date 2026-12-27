@@ -46,7 +46,7 @@ async function runBot(): Promise<void> {
         getSessionKey: (ctx) => ctx.from?.id.toString(),
         initial: (): BotSessionData => ({
           currentScreenId: 'main_menu',
-          meta: {} as Record<string, any>,
+          meta: {},
         }),
       })
     );
