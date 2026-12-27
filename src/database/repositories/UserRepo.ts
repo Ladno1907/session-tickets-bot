@@ -183,6 +183,19 @@ export class UserRepository extends BaseRepository {
       .execute();
   }
 
+  /**
+   * Увеличивает счётчик срывов дедлайнов проверки (`editor_missed_deadlines + 1`) у редактора.
+   */
+  async incrementEditorMissedDeadlines(telegramId: number): Promise<void> {
+    await this.db
+      .updateTable('users')
+      .set({
+        editorMissedDeadlines: sql`editor_missed_deadlines + 1`,
+      })
+      .where('telegramId', '=', telegramId)
+      .execute();
+  }
+
   // =========================================================================
   // УДАЛЕНИЕ (DELETE)
   // =========================================================================

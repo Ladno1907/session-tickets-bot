@@ -2,10 +2,12 @@ import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { getDeadlinesText, getPreparationStatusText } from '../utils.js';
+import { DeadlinesScheduleScreen } from '../../deadlines-schedule.screen.js';
 import { AdminPrepDateInputScreen } from './admin-prep-date-input.screen.js';
 import { AdminPrepLoadSubjectsScreen } from './admin-prep-load-subjects.screen.js';
 import { AdminPrepDeleteSubjectScreen } from './admin-prep-delete-subject.screen.js';
 import { AdminRegistrationScreen } from '../registration/admin-registration.screen.js';
+import { AdminTickDeadlinesScreen } from '../ticketing/admin-tick-deadlines.screen.js';
 import { stageControlService } from '../../../services/StageControlService.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
 
@@ -37,9 +39,11 @@ export class AdminPreparationScreen implements BaseScreen {
       .text('📅 Дедлайн регистрации', 'set_reg_end').row()
       .text('📅 Дедлайн распределения', 'set_dist_end').row()
       .text('📅 Дедлайн подготовки', 'set_tick_end').row()
+      .text('⏱ Промежуточные дедлайны', 'open_deadlines').row()
       .text('📚 Загрузить предметы', 'load_subjects').row()
       .text('🗑 Удалить предмет', 'go_to_delete_subject').row()
       .text('🚀 Запустить регистрацию', 'confirm_deadlines').row()
+      .text('📅 Все дедлайны', 'open_schedule').row()
       .text('💬 Обратная связь', 'open_feedback');
 
     return {
@@ -80,6 +84,17 @@ export class AdminPreparationScreen implements BaseScreen {
         ctx.session.meta.notice = `❌ Ошибка: ${error.message || error}`;
         return this;
       }
+    }
+
+    if (data === 'open_deadlines') {
+      ctx.session.meta.dlReturnScreenId = this.id;
+      return new AdminTickDeadlinesScreen();
+    }
+
+    if (data === 'open_schedule') {
+      ctx.session.meta.infoReturnScreenId = this.id;
+      ctx.session.meta.infoRole = 'admin';
+      return new DeadlinesScheduleScreen();
     }
 
     if (data === 'open_feedback') {

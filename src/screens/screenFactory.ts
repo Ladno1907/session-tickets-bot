@@ -1,6 +1,7 @@
 import { BaseScreen } from './base.screen.js';
 
 import { FeedbackScreen } from './feedback.screen.js';
+import { DeadlinesScheduleScreen } from './deadlines-schedule.screen.js';
 
 import { AdminPreparationScreen } from './admin/preparation/admin-preparation.screen.js';
 import { AdminPrepDateInputScreen } from './admin/preparation/admin-prep-date-input.screen.js';
@@ -46,6 +47,9 @@ export class ScreenFactory {
   private readonly registry: Record<string, new () => BaseScreen> = {
     // Обратная связь
     feedback_input: FeedbackScreen,
+
+    // Дедлайны
+    deadlines_schedule: DeadlinesScheduleScreen,
 
     // Экраны Администратора: Подготовка
     admin_preparation: AdminPreparationScreen,

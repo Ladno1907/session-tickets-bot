@@ -3,6 +3,7 @@ import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { TicketStatus } from '../../../types/entities.js';
 import { studentService } from '../../../services/StudentService.js';
+import { DeadlinesScheduleScreen } from '../../deadlines-schedule.screen.js';
 import { StudentTicketSelectScreen } from './student-ticket-select.screen.js';
 import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
@@ -18,7 +19,10 @@ export class StudentTicketingScreen implements BaseScreen {
   async render(ctx: MyContext, notice?: string): Promise<RenderResult> {
     if (!ctx.from) throw new Error('Пользователь не найден');
 
-    const tickets = await studentService.getTicketsForStudent(ctx.from.id);
+    const [user, tickets] = await Promise.all([
+      studentService.getUserById(ctx.from.id),
+      studentService.getTicketsForStudent(ctx.from.id),
+    ]);
 
     let text = `🎫 *Личный кабинет: Сдача билетов*\n\n`;
 
@@ -47,8 +51,20 @@ export class StudentTicketingScreen implements BaseScreen {
         text += `📘 *${escapeMarkdown(subjectName)}*\n`;
         for (const t of subTickets) {
           text += `  ${this.getStatusEmoji(t.status)} *№${t.ticketNumber}.* ${escapeMarkdown(t.question)}\n`;
-          if (t.status === TicketStatus.ON_REWORK && t.editorComment) {
-            text += `     ↳ _Замечание редактора:_ ${escapeMarkdown(t.editorComment)}\n`;
+          if (t.status === TicketStatus.ON_REWORK) {
+            if (t.reworkDeadlineAt) {
+              const dlStr = new Date(t.reworkDeadlineAt).toLocaleString('ru-RU', {
+                timeZone: 'Europe/Moscow',
+                day: '2-digit',
+                month: '2-digit',
+                hour: '2-digit',
+                minute: '2-digit',
+              });
+              text += `     ↳ ⏰ *Срок доработки:* до *${dlStr} МСК*\n`;
+            }
+            if (t.editorComment) {
+              text += `     ↳ _Замечание редактора:_ ${escapeMarkdown(t.editorComment)}\n`;
+            }
           }
         }
         text += '\n';
@@ -60,10 +76,14 @@ export class StudentTicketingScreen implements BaseScreen {
 
     if (notice) text += `\n\n${notice}`;
 
+    const remindLabel = user?.remindersEnabled !== 0 ? '🔔 Напоминания: ВКЛ' : '🔕 Напоминания: ВЫКЛ';
+
     if (tickets.length > 0) {
       keyboard.text('📤 Отправить решение', 'st_tick:select').row();
     }
     keyboard.text('🔄 Обновить список', 'st_tick:refresh').row()
+            .text(remindLabel, 'st_tick:toggle_reminders').row()
+            .text('📅 Все дедлайны', 'open_schedule').row()
             .text('💬 Обратная связь', 'open_feedback');
 
     return {
@@ -88,9 +108,23 @@ export class StudentTicketingScreen implements BaseScreen {
 
     if (data === 'st_tick:refresh') return this;
 
+    if (data === 'st_tick:toggle_reminders') {
+      const enabled = await studentService.toggleUserReminders(ctx.from!.id);
+      ctx.session.meta.notice = enabled
+        ? '🔔 Личные напоминания о дедлайнах включены.'
+        : '🔕 Личные напоминания о дедлайнах отключены.';
+      return this;
+    }
+
     if (data === 'st_tick:select') {
       clearPaginationPage(ctx, 'st_sel_page');
       return new StudentTicketSelectScreen();
+    }
+
+    if (data === 'open_schedule') {
+      ctx.session.meta.infoReturnScreenId = this.id;
+      ctx.session.meta.infoRole = 'student';
+      return new DeadlinesScheduleScreen();
     }
 
     if (data === 'open_feedback') {

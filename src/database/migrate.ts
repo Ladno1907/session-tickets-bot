@@ -145,6 +145,38 @@ export async function migrate(): Promise<void> {
     console.log('Миграция: в таблицу users добавлена колонка missed_deadlines.');
   }
 
+  const ensureColumn = async (tableName: string, columnName: string, columnDefSql: string) => {
+    const info = await sql<{ name: string }>`PRAGMA table_info(${sql.raw(tableName)})`.execute(db);
+    if (!info.rows.some((c) => c.name === columnName)) {
+      await sql`ALTER TABLE ${sql.raw(tableName)} ADD COLUMN ${sql.raw(columnName)} ${sql.raw(columnDefSql)}`.execute(db);
+      console.log(`Миграция: в таблицу ${tableName} добавлена колонка ${columnName}.`);
+    }
+  };
+
+  await ensureColumn('users', 'editor_missed_deadlines', 'INTEGER NOT NULL DEFAULT 0');
+  await ensureColumn('users', 'reminders_enabled', 'INTEGER NOT NULL DEFAULT 1');
+  await ensureColumn('process_config', 'editor_end', 'TEXT');
+  await ensureColumn('checkpoints', 'editor_deadline_at', 'TEXT');
+  await ensureColumn('checkpoints', 'editor_reminded_at', 'TEXT');
+  await ensureColumn('checkpoints', 'editor_processed_at', 'TEXT');
+  await ensureColumn('checkpoints', 'is_enabled', 'INTEGER NOT NULL DEFAULT 1');
+  await ensureColumn('tickets', 'rework_deadline_at', 'TEXT');
+  await ensureColumn('tickets', 'rework_reminded_at', 'TEXT');
+  await ensureColumn('tickets', 'editor_check_deadline_at', 'TEXT');
+
+  await db.schema
+    .createTable('deadline_violations')
+    .ifNotExists()
+    .addColumn('user_id', 'integer', (col) =>
+      col.notNull().references('users.telegram_id').onDelete('cascade')
+    )
+    .addColumn('violation_key', 'text', (col) => col.notNull())
+    .addColumn('role', 'text', (col) => col.notNull())
+    .addColumn('reason', 'text', (col) => col.notNull())
+    .addColumn('created_at', 'text', (col) => col.notNull())
+    .addPrimaryKeyConstraint('pk_deadline_violations', ['user_id', 'violation_key'])
+    .execute();
+
   // Системные настройки автоматики (чекпоинты, автобэкапы и др.)
   await db.schema
     .createTable('system_settings')

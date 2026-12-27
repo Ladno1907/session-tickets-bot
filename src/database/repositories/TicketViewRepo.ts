@@ -17,6 +17,8 @@ export interface TicketWithSubjectView {
   status?: TicketStatus | null;
   fileVersion?: number | null;
   fileExtension?: string | null;
+  reworkDeadlineAt?: string | null;
+  editorCheckDeadlineAt?: string | null;
 }
 
 /**
@@ -57,6 +59,8 @@ export class TicketViewRepository extends BaseRepository {
         'tickets.status',
         'tickets.fileVersion',
         'tickets.fileExtension',
+        'tickets.reworkDeadlineAt',
+        'tickets.editorCheckDeadlineAt',
       ])
       .where('tickets.ticketId', '=', ticketId)
       .executeTakeFirst();
@@ -86,6 +90,8 @@ export class TicketViewRepository extends BaseRepository {
         'tickets.status',
         'tickets.fileVersion',
         'tickets.fileExtension',
+        'tickets.reworkDeadlineAt',
+        'tickets.editorCheckDeadlineAt',
       ])
       .where('tickets.studentId', '=', studentId)
       .where('tickets.subjectId', 'in', subjectIds)
@@ -118,6 +124,8 @@ export class TicketViewRepository extends BaseRepository {
         'tickets.status',
         'tickets.fileVersion',
         'tickets.fileExtension',
+        'tickets.reworkDeadlineAt',
+        'tickets.editorCheckDeadlineAt',
       ])
       .where('tickets.editorId', '=', editorId)
       .where('tickets.subjectId', 'in', subjectIds)

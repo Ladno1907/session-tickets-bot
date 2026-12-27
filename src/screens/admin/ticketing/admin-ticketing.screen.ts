@@ -8,6 +8,7 @@ import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { backupService } from '../../../services/BackupService.js';
 import { stageControlService } from '../../../services/StageControlService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
+import { DeadlinesScheduleScreen } from '../../deadlines-schedule.screen.js';
 import { AdminTickFilesScreen } from './admin-tick-files.screen.js';
 import { AdminTickBroadcastScreen } from './admin-tick-broadcast.screen.js';
 import { AdminTickSheetsScreen } from './admin-tick-sheets.screen.js';
@@ -74,7 +75,9 @@ export class AdminTicketingScreen implements BaseScreen {
       keyboard.text('🏁 Зафиксировать основной дедлайн', 'tick_adm:finish').row();
     }
 
-    keyboard.text('💬 Обратная связь', 'open_feedback');
+    keyboard
+    .text('📅 Все дедлайны', 'open_schedule').row()
+    .text('💬 Обратная связь', 'open_feedback');
 
     return {
       displayType: 'main_menu',
@@ -150,6 +153,12 @@ export class AdminTicketingScreen implements BaseScreen {
         ctx.session.meta.notice = `⚠️ ${e.message || e}`;
       }
       return this;
+    }
+
+    if (data === 'open_schedule') {
+      ctx.session.meta.infoReturnScreenId = this.id;
+      ctx.session.meta.infoRole = 'admin';
+      return new DeadlinesScheduleScreen();
     }
 
     if (data === 'open_feedback') {

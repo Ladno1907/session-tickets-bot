@@ -11,6 +11,7 @@ import { ticketViewRepository } from '../database/repositories/TicketViewRepo.js
 import { subjectRepository } from '../database/repositories/SubjectRepo.js';
 import { stageManager } from '../managers/StageManager.js';
 import { ticketSheetRepository } from '../database/sheetRepositories/TicketSheetRepository.js';
+import { systemSettingsRepository } from '../database/repositories/SystemSettingsRepo.js';
 
 import { ProcessStage, User, TicketStatus } from '../types/entities.js';
 import type { TicketWithSubjectView } from '../database/repositories/TicketViewRepo.js';
@@ -57,6 +58,8 @@ export class StudentService {
       editor: userRow.editor,
       chiefEditor: userRow.chiefEditor,
       missedDeadlines: userRow.missedDeadlines ?? 0,
+      editorMissedDeadlines: userRow.editorMissedDeadlines ?? 0,
+      remindersEnabled: (userRow.remindersEnabled ?? 1) as 0 | 1,
     };
   }
 
@@ -85,6 +88,8 @@ export class StudentService {
       editor: 0,
       chiefEditor: isChiefEditor,
       missedDeadlines: 0,
+      editorMissedDeadlines: 0,
+      remindersEnabled: 1,
     };
 
     await this.userRepo.insert(newUser);
@@ -301,12 +306,20 @@ export class StudentService {
       newFileVersion
     );
 
+    const rawCheckDays = await systemSettingsRepository.get('deadlines.editor_check_days');
+    const editorCheckDays = Math.max(1, Number(rawCheckDays) || 3);
+    const checkDeadline = new Date(Date.now() + editorCheckDays * 24 * 60 * 60 * 1000);
+    checkDeadline.setUTCHours(20, 0, 0, 0); // 23:00 МСК
+
     await this.ticketRepo.update(params.ticketId, {
       status: TicketStatus.ON_CHECK,
       updatedAt: new Date().toISOString(),
       ...(params.comment !== undefined && { studentComment: params.comment }),
       fileVersion: newFileVersion,
       fileExtension: ext,
+      reworkDeadlineAt: null,
+      reworkRemindedAt: null,
+      editorCheckDeadlineAt: checkDeadline.toISOString(),
     });
 
     if (subject) {
@@ -320,6 +333,17 @@ export class StudentService {
       subjectName,
       ticketNumber: ticket.ticketNumber,
     };
+  }
+
+  /**
+   * Переключает личный тумблер напоминаний о дедлайнах (`reminders_enabled`) для пользователя.
+   */
+  async toggleUserReminders(telegramId: number): Promise<boolean> {
+    const user = await this.userRepo.findById(telegramId);
+    if (!user) throw new Error('Пользователь не найден.');
+    const nextVal: 0 | 1 = (user.remindersEnabled ?? 1) === 1 ? 0 : 1;
+    await this.userRepo.update(telegramId, { remindersEnabled: nextVal });
+    return nextVal === 1;
   }
 }
 

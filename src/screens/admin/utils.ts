@@ -12,11 +12,13 @@ export async function getDeadlinesText(chiefEditorTelegramId: number): Promise<s
   const reg = cfg?.registrationEnd ? new Date(cfg.registrationEnd).toLocaleDateString() : '❌ Не установлена';
   const dist = cfg?.distributionEnd ? new Date(cfg.distributionEnd).toLocaleDateString() : '❌ Не установлена';
   const tick = cfg?.ticketingEnd ? new Date(cfg.ticketingEnd).toLocaleDateString() : '❌ Не установлена';
+  const ed = cfg?.editorEnd ? new Date(cfg.editorEnd).toLocaleDateString() : '—';
 
   return `📅 *Текущие дедлайны*:\n` +
          `1. Регистрация до:  ${reg}\n` +
          `2. Распределение до: ${dist}\n` +
-         `3. Подготовка до:    ${tick}\n`;
+         `3. Подготовка до:    ${tick}\n` +
+         `4. Проверка ред. до: ${ed}\n`;
 }
 
 /**

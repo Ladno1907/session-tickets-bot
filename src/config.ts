@@ -62,8 +62,22 @@ export const config = {
   /** Интервал фоновой проверки дедлайнов этапов (1 минута). */
   checkInterval: 60 * 1000,
 
-  /** Пороги напоминаний до промежуточного дедлайна в часах (по умолчанию за 36 и за 6 часов). */
-  checkpointReminderHoursList: (process.env.CHECKPOINT_REMINDER_HOURS || '36,6')
+  /** Пороги напоминаний студентам до промежуточного дедлайна (в часах). */
+  studentReminderHoursList: (process.env.STUDENT_REMINDER_HOURS || process.env.CHECKPOINT_REMINDER_HOURS || '48,24,6')
+    .split(',')
+    .map((h) => Number(h.trim()))
+    .filter((h) => !isNaN(h) && h > 0)
+    .sort((a, b) => b - a),
+
+  /** Пороги напоминаний студентам по билетам на доработке (в часах). */
+  reworkReminderHoursList: (process.env.REWORK_REMINDER_HOURS || '24,6')
+    .split(',')
+    .map((h) => Number(h.trim()))
+    .filter((h) => !isNaN(h) && h > 0)
+    .sort((a, b) => b - a),
+
+  /** Пороги напоминаний редакторам до дедлайна проверки (в часах). */
+  editorReminderHoursList: (process.env.EDITOR_REMINDER_HOURS || '36,12')
     .split(',')
     .map((h) => Number(h.trim()))
     .filter((h) => !isNaN(h) && h > 0)

@@ -4,7 +4,9 @@ import { MyContext } from '../../../types/context.js';
 import { getDeadlinesText, getRegistrationStatusText } from '../utils.js';
 import { stageControlService } from '../../../services/StageControlService.js';
 import { userManagementService } from '../../../services/UserManagementService.js';
+import { DeadlinesScheduleScreen } from '../../deadlines-schedule.screen.js';
 import { AdminRegSelectSubjectScreen } from './admin-reg-select-subject.screen.js';
+import { AdminTickDeadlinesScreen } from '../ticketing/admin-tick-deadlines.screen.js';
 import { AdminDistributionScreen } from '../distribution/admin-distribution.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
@@ -41,7 +43,9 @@ export class AdminRegistrationScreen implements BaseScreen {
       .text('👑 Список редакторов', 'reg_view_all_editors')
       .text('🔑 Изменить редакторов', 'reg_sub_action:manage_editors').row()
       .text('📝 Изменить предметы', 'reg_sub_action:manage_subjects').row()
+      .text('⏱ Промежуточные дедлайны', 'open_deadlines').row()
       .text('🛑 Закрыть регистрацию и начать распределение', 'stop_registration').row()
+      .text('📅 Все дедлайны', 'open_schedule').row()
       .text('💬 Обратная связь', 'open_feedback');
 
     return {
@@ -105,6 +109,11 @@ export class AdminRegistrationScreen implements BaseScreen {
       return new AdminRegSelectSubjectScreen();
     }
 
+    if (data === 'open_deadlines') {
+      ctx.session.meta.dlReturnScreenId = this.id;
+      return new AdminTickDeadlinesScreen();
+    }
+
     if (data === 'stop_registration') {
       try {
         await stageControlService.startNextStage(ctx.from!.id);
@@ -117,6 +126,12 @@ export class AdminRegistrationScreen implements BaseScreen {
         ctx.session.meta.notice = `❌ Ошибка перехода: ${error.message || error}`;
         return this;
       }
+    }
+
+    if (data === 'open_schedule') {
+      ctx.session.meta.infoReturnScreenId = this.id;
+      ctx.session.meta.infoRole = 'admin';
+      return new DeadlinesScheduleScreen();
     }
 
     if (data === 'open_feedback') {

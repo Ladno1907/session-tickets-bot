@@ -2,6 +2,7 @@ import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { studentService } from '../../../services/StudentService.js';
+import { DeadlinesScheduleScreen } from '../../deadlines-schedule.screen.js';
 import { StudentRegSubjectSelectionScreen } from './student-reg-subject-selection.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
@@ -57,6 +58,7 @@ export class StudentRegistrationScreen implements BaseScreen {
       .text('✏️ Изменить предметы подготовки', 'select_type:student').row()
       .text('👑 Изменить заявки в редакторы', 'select_type:editor').row()
       .text('🔄 Обновить меню', 'refresh_user_menu').row()
+      .text('📅 Все дедлайны', 'open_schedule').row()
       .text('💬 Обратная связь', 'open_feedback');
 
     return {
@@ -88,6 +90,12 @@ export class StudentRegistrationScreen implements BaseScreen {
 
       ctx.session.meta.selectedSubjectIds = current.map((s) => s.id);
       return new StudentRegSubjectSelectionScreen();
+    }
+
+    if (data === 'open_schedule') {
+      ctx.session.meta.infoReturnScreenId = this.id;
+      ctx.session.meta.infoRole = 'student';
+      return new DeadlinesScheduleScreen();
     }
 
     if (data === 'open_feedback') {

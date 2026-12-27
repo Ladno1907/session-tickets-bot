@@ -3,15 +3,21 @@ import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { stageControlService } from '../../../services/StageControlService.js';
 import { userManagementService } from '../../../services/UserManagementService.js';
+import { screenFactory } from '../../screenFactory.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
-import { AdminTicketingScreen } from './admin-ticketing.screen.js';
 
-type DeadlinesMode = 'overview' | 'add_date' | 'misses' | 'confirm_expel';
+type DeadlinesMode =
+  | 'overview'
+  | 'add_date'
+  | 'set_editor_end'
+  | 'set_rework_days'
+  | 'set_check_days'
+  | 'misses'
+  | 'confirm_expel';
 
 /**
- * Экран управления промежуточными дедлайнами, тумблерами напоминаний/просрочек,
- * ручной корректировки меток просрочек и ручного отчисления студентов.
+ * Экран управления всеми сроками и дедлайнами (доступен с этапа `PREPARATION`).
  */
 export class AdminTickDeadlinesScreen implements BaseScreen {
   readonly id = 'admin_tick_deadlines';
@@ -45,64 +51,109 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
     }
 
     // -----------------------------------------------------------------------
-    // РЕЖИМ 2: ВВОД ДАТЫ НОВОГО ПРОМЕЖУТОЧНОГО ДЕДЛАЙНА
+    // РЕЖИМ 2: ВВОД ДАТЫ (ПРОМЕЖУТОЧНЫЙ ДЕДЛАЙН ИЛИ ДЕДЛАЙН РЕДАКТОРА)
     // -----------------------------------------------------------------------
-    if (mode === 'add_date') {
-      text = `📅 *Новый промежуточный дедлайн*\n\n` +
-             `Введите дату в формате \`YYYY-MM-DD\` (время будет установлено на *23:00 МСК*):`;
+    if (mode === 'add_date' || mode === 'set_editor_end') {
+      const isEditorEnd = mode === 'set_editor_end';
+      text = isEditorEnd
+        ? `👑 *Финальный дедлайн проверки для редакторов*\n\n` +
+          `Введите дату в формате \`YYYY-MM-DD\` (время установится на *23:00 МСК*), либо нажмите «Отключить дедлайн редактора»:`
+        : `📅 *Новый промежуточный дедлайн*\n\n` +
+          `Введите дату сдачи для студентов в формате \`YYYY-MM-DD\` (время установится на *23:00 МСК*):`;
+
+      if (notice) text += `\n\n${notice}`;
+
+      const kb = new InlineKeyboard();
+      if (isEditorEnd) {
+        kb.text('🚫 Отключить дедлайн редактора', 'dl:clear_editor_end').row();
+      }
+      kb.text('❌ Отмена', 'dl:mode_overview');
+
+      return {
+        displayType: 'main_menu',
+        text,
+        reply_markup: kb,
+      };
+    }
+
+    // -----------------------------------------------------------------------
+    // РЕЖИМ 3: ВВОД КОЛИЧЕСТВА ДНЕЙ (ДОРАБОТКА ИЛИ ПРОВЕРКА РЕДАКТОРОМ)
+    // -----------------------------------------------------------------------
+    if (mode === 'set_rework_days' || mode === 'set_check_days') {
+      const isRework = mode === 'set_rework_days';
+      text = isRework
+        ? `🔄 *Срок на доработку билета*\n\nВведите целое количество дней (от 1 до 60), которое даётся студенту после возврата билета на доработку:`
+        : `👑 *Срок проверки билета редактором*\n\nВведите целое количество дней (от 1 до 60), которое даётся редактору на проверку после сдачи/пересдачи билета:`;
+
       if (notice) text += `\n\n${notice}`;
 
       return {
         displayType: 'main_menu',
         text,
-        reply_markup: new InlineKeyboard().text('❌ Отмена', 'dl:cancel_add'),
+        reply_markup: new InlineKeyboard().text('❌ Отмена', 'dl:mode_overview'),
       };
     }
 
     // -----------------------------------------------------------------------
-    // РЕЖИМ 3: УПРАВЛЕНИЕ МЕТКАМИ ПРОСРОЧЕК И СПИСОК НА ОТЧИСЛЕНИЕ
+    // РЕЖИМ 4: УПРАВЛЕНИЕ СРЫВАМИ (СТУДЕНТЫ + РЕДАКТОРЫ) И ОТЧИСЛЕНИЕ
     // -----------------------------------------------------------------------
     if (mode === 'misses') {
-      const students = await userManagementService.getStudentsMissesList(ctx.from.id);
-      const expulsionCandidates = students.filter((s) => s.missedDeadlines >= 2);
+      const participants = await userManagementService.getStudentsMissesList(ctx.from.id);
+      const expulsionCandidates = participants.filter((s) => s.isStudent && s.missedDeadlines >= 2);
 
-      text = `🚨 *Метки просрочек и кандидаты на отчисление*\n\n`;
+      text = `🚨 *Срывы дедлайнов и кандидаты на отчисление*\n\n`;
 
       if (expulsionCandidates.length > 0) {
-        text += `⛔ *На отчисление (2+ пропуска):*\n` +
+        text += `⛔ *На отчисление (2+ срыва студента):*\n` +
                 expulsionCandidates
-                  .map((s) => `  • *${escapeMarkdown(s.userName)}* — ${s.missedDeadlines} проп.`)
+                  .map((s) => `  • *${escapeMarkdown(s.userName)}* — ${s.missedDeadlines} срыв.`)
                   .join('\n') +
                 `\n\n`;
       } else {
-        text += `✅ Кандидатов на отчисление (2+ пропуска) пока нет.\n\n`;
+        text += `✅ Кандидатов на отчисление (2+ срыва) пока нет.\n\n`;
       }
 
-      text += `📋 *Все студенты (➖1 / ➕1 — метки, ⛔ — отчислить):*\n`;
+      text += `📋 *Участники (🎓 ст. / 👑 ред. — счётчики срывов):*\n`;
 
       const { pageItems, page, totalPages } = paginateItems(
-        students,
+        participants,
         ctx,
         'dl_misses_page',
-        (s) => `${s.userName} (${s.missedDeadlines})`,
-        8,
-        2800
+        (s) => `${s.userName} (${s.missedDeadlines}/${s.editorMissedDeadlines})`,
+        7,
+        2700
       );
 
       for (const s of pageItems) {
-        const badge = s.missedDeadlines >= 2 ? '🚨' : s.missedDeadlines === 1 ? '⚠️' : '✅';
-        text += `${badge} *${escapeMarkdown(s.userName)}* — пропусков: *${s.missedDeadlines}*\n`;
+        const badge = s.missedDeadlines >= 2 ? '🚨' : s.missedDeadlines >= 1 || s.editorMissedDeadlines >= 1 ? '⚠️' : '✅';
+        const counters = new Array<string>();
+        if (s.isStudent) counters.push(`🎓 ${s.missedDeadlines}`);
+        if (s.isEditor) counters.push(`👑 ${s.editorMissedDeadlines}`);
 
-        keyboard
-          .text(`${badge} ${s.userName.split(' ')[0]} (${s.missedDeadlines})`, 'noop')
-          .text('➖1', `dl_miss_adj:${s.telegramId}:-1`)
-          .text('➕1', `dl_miss_adj:${s.telegramId}:1`)
-          .text('⛔', `dl_expel_ask:${s.telegramId}`)
-          .row();
+        text += `${badge} *${escapeMarkdown(s.userName)}* — ${counters.join(' | ')}\n`;
+
+        const shortName = s.userName.split(' ')[0] || s.userName;
+        keyboard.text(`${badge} ${shortName}`, 'noop');
+        if (s.isStudent) {
+          keyboard
+            .text(`🎓-${s.missedDeadlines}`, `dl_miss_adj:${s.telegramId}:-1:student`)
+            .text(`🎓+`, `dl_miss_adj:${s.telegramId}:1:student`);
+        }
+        if (s.isEditor) {
+          keyboard
+            .text(`👑-${s.editorMissedDeadlines}`, `dl_miss_adj:${s.telegramId}:-1:editor`)
+            .text(`👑+`, `dl_miss_adj:${s.telegramId}:1:editor`);
+        }
+        if (s.isStudent) {
+          keyboard.text('⛔', `dl_expel_ask:${s.telegramId}`);
+        }
+        keyboard.row();
       }
 
       appendPaginationButtons(keyboard, page, totalPages, 'dl_misses_pg');
-      keyboard.text('⬅️ Назад к дедлайнам', 'dl:mode_overview');
+      keyboard
+        .text('📥 Скачать журнал срывов (.md)', 'dl:download_violations').row()
+        .text('⬅️ Назад к дедлайнам', 'dl:mode_overview');
 
       if (notice) text += `\n${notice}`;
 
@@ -114,32 +165,54 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
     }
 
     // -----------------------------------------------------------------------
-    // РЕЖИМ 4: ОБЗОР ШКАЛЫ ДЕДЛАЙНОВ, ТУМБЛЕРОВ И ТЕКУЩИХ ДОЛЖНИКОВ
+    // РЕЖИМ 5: ОБЗОР ВСЕХ ДЕДЛАЙНОВ, НАСТРОЕК И ТЕКУЩИХ ДОЛЖНИКОВ
     // -----------------------------------------------------------------------
-    const { timeline, settings, nextPoint, currentDebtors } =
+    const { timeline, fullSettings, editorEnd, nextPoint, currentDebtors } =
       await stageControlService.getCheckpointsOverview(ctx.from.id);
 
-    text = `⏱ *Промежуточные дедлайны и контроль сдачи*\n\n` +
-           `⚙️ *Автоматика:*\n` +
-           `• Напоминания перед дедлайном: ${settings.autoRemind ? '🟢 ВКЛ' : '🔴 ВЫКЛ'}\n` +
-           `• Авто-фиксация просрочек: ${settings.autoPenalize ? '🟢 ВКЛ' : '🔴 ВЫКЛ'}\n\n` +
-           `📅 *Шкала промежуточных дедлайнов:*\n`;
+    const edEndText = editorEnd
+      ? new Date(editorEnd).toLocaleString('ru-RU', {
+          timeZone: 'Europe/Moscow',
+          day: '2-digit',
+          month: '2-digit',
+          year: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        }) + ' МСК'
+      : '🔴 Отключён';
+
+    text = `⏱ *Управление дедлайнами и сроками*\n\n` +
+           `👑 *Финальный дедлайн редакторов:* ${edEndText}\n` +
+           `🔄 *На доработку студенту:* *${fullSettings.reworkDays} дн.* (${fullSettings.reworkEnabled ? '🟢 ВКЛ' : '🔴 ВЫКЛ'})\n` +
+           `⏳ *На проверку редактору:* *${fullSettings.editorCheckDays} дн.*\n\n` +
+           `📅 *Промежуточные контрольные точки:*\n`;
 
     if (timeline.length === 0) {
-      text += `_Промежуточные дедлайны не заданы._\n`;
+      text += `_Промежуточные точки не заданы._\n`;
     } else {
       for (const p of timeline) {
-        const dateStr = p.deadlineAt.toLocaleString('ru-RU', {
+        const stStr = p.deadlineAt.toLocaleString('ru-RU', {
           timeZone: 'Europe/Moscow',
           day: '2-digit',
           month: '2-digit',
           hour: '2-digit',
           minute: '2-digit',
         });
-        const statusIcon = p.processedAt ? '✅' : '⏳';
-        text += `${statusIcon} *Этап №${p.index}:* ${dateStr} МСК\n`;
+        const edStr = p.editorDeadlineAt.toLocaleString('ru-RU', {
+          timeZone: 'Europe/Moscow',
+          day: '2-digit',
+          month: '2-digit',
+          hour: '2-digit',
+          minute: '2-digit',
+        });
+        const stateIcon = !p.isEnabled ? '⏸' : p.processedAt ? '✅' : '⏳';
+        const titlePrefix = p.isEnabled ? `Этап №${p.index}` : 'Отключён';
+        text += `${stateIcon} *${titlePrefix}:* 🎓 ${stStr} | 👑 ${edStr}\n`;
 
-        keyboard.text(`🗑 Удалить дедлайн ${dateStr.split(',')[0]}`, `dl:del:${p.checkpointId}`).row();
+        keyboard
+          .text(`${p.isEnabled ? '🟢' : '⏸'} ${stStr.split(',')[0]}`, `dl:toggle_cp:${p.checkpointId}`)
+          .text(`🗑 Удалить`, `dl:del:${p.checkpointId}`)
+          .row();
       }
     }
 
@@ -148,13 +221,13 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
       if (currentDebtors.length === 0) {
         text += `_Все студенты укладываются в норму!_\n`;
       } else {
-        const preview = currentDebtors.slice(0, 15).map((d, i) => {
+        const preview = currentDebtors.slice(0, 10).map((d, i) => {
           const subStr = d.subjects.map((s) => `${s.subjectName}: ${s.submitted}/${s.required}`).join(', ');
           return `${i + 1}. *${escapeMarkdown(d.userName)}* — _${escapeMarkdown(subStr)}_`;
         });
         text += preview.join('\n') + '\n';
-        if (currentDebtors.length > 15) {
-          text += `_...и ещё ${currentDebtors.length - 15} чел._\n`;
+        if (currentDebtors.length > 10) {
+          text += `_...и ещё ${currentDebtors.length - 10} чел._\n`;
         }
       }
     }
@@ -162,11 +235,19 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
     if (notice) text += `\n${notice}`;
 
     keyboard
-      .text(`${settings.autoRemind ? '🔔 Напоминания: ВКЛ' : '🔕 Напоминания: ВЫКЛ'}`, 'dl:toggle_remind').row()
-      .text(`${settings.autoPenalize ? '⚡ Авто-просрочки: ВКЛ' : '⏸ Авто-просрочки: ВЫКЛ'}`, 'dl:toggle_penalize').row()
-      .text('➕ Добавить промежуточный дедлайн', 'dl:add').row()
-      .text('🚨 Метки просрочек / Отчисление', 'dl:mode_misses').row()
-      .text('⬅️ Назад в панель', 'dl:back');
+      .text('➕ Добавить контрольную точку', 'dl:add').row()
+      .text('👑 Дедлайн редакторов', 'dl:set_editor_end')
+      .text(`🔄 Доработка: ${fullSettings.reworkDays} дн.`, 'dl:set_rework_days').row()
+      .text(`⏳ Проверка: ${fullSettings.editorCheckDays} дн.`, 'dl:set_check_days')
+      .text(`${fullSettings.reworkEnabled ? '🟢 Таймер доработки' : '🔴 Таймер доработки'}`, 'dl:tog:deadlines.rework_enabled').row()
+      .text(`${fullSettings.studentCheckpointsEnabled ? '🟢 Точки студентов' : '🔴 Точки студентов'}`, 'dl:tog:deadlines.student_checkpoints_enabled')
+      .text(`${fullSettings.editorDeadlinesEnabled ? '🟢 Квоты редакторов' : '🔴 Квоты редакторов'}`, 'dl:tog:deadlines.editor_deadlines_enabled').row()
+      .text(`${fullSettings.studentRemind ? '🔔 Напом. ст.' : '🔕 Напом. ст.'}`, 'dl:tog:reminders.student_enabled')
+      .text(`${fullSettings.reworkRemind ? '🔔 Напом. дор.' : '🔕 Напом. дор.'}`, 'dl:tog:reminders.rework_enabled')
+      .text(`${fullSettings.editorRemind ? '🔔 Напом. ред.' : '🔕 Напом. ред.'}`, 'dl:tog:reminders.editor_enabled').row()
+      .text('🚨 Срывы и отчисления', 'dl:mode_misses')
+      .text('📥 Журнал срывов', 'dl:download_violations').row()
+      .text('⬅️ Назад', 'dl:back');
 
     return {
       displayType: 'main_menu',
@@ -178,6 +259,8 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
   async handle(ctx: MyContext): Promise<BaseScreen | null> {
     if (!ctx.from) return null;
 
+    const mode = (ctx.session.meta?.dlMode as DeadlinesMode) || 'overview';
+
     if (ctx.callbackQuery?.data) {
       const data = ctx.callbackQuery.data;
       await ctx.answerCallbackQuery();
@@ -185,12 +268,14 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
       if (data === 'noop') return null;
 
       if (data === 'dl:back') {
+        const returnId = ctx.session.meta?.dlReturnScreenId || 'admin_ticketing';
         delete ctx.session.meta.dlMode;
+        delete ctx.session.meta.dlReturnScreenId;
         clearPaginationPage(ctx, 'dl_misses_page');
-        return new AdminTicketingScreen();
+        return screenFactory.create(returnId);
       }
 
-      if (data === 'dl:mode_overview' || data === 'dl:cancel_add') {
+      if (data === 'dl:mode_overview') {
         ctx.session.meta.dlMode = 'overview';
         return this;
       }
@@ -208,20 +293,54 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
         return this;
       }
 
-      if (data === 'dl:toggle_remind') {
-        await stageControlService.toggleCheckpointSetting(ctx.from.id, 'autoRemind');
+      if (data === 'dl:set_editor_end') {
+        ctx.session.meta.dlMode = 'set_editor_end';
         return this;
       }
 
-      if (data === 'dl:toggle_penalize') {
-        await stageControlService.toggleCheckpointSetting(ctx.from.id, 'autoPenalize');
+      if (data === 'dl:clear_editor_end') {
+        await stageControlService.setDeadlines(ctx.from.id, { editorEnd: null });
+        ctx.session.meta.dlMode = 'overview';
+        ctx.session.meta.notice = '🚫 Финальный дедлайн редакторов отключён.';
+        return this;
+      }
+
+      if (data === 'dl:set_rework_days') {
+        ctx.session.meta.dlMode = 'set_rework_days';
+        return this;
+      }
+
+      if (data === 'dl:set_check_days') {
+        ctx.session.meta.dlMode = 'set_check_days';
+        return this;
+      }
+
+      if (data.startsWith('dl:tog:')) {
+        const settingKey = data.slice('dl:tog:'.length);
+        await stageControlService.toggleDeadlineSettingKey(ctx.from.id, settingKey, true);
+        return this;
+      }
+
+      if (data.startsWith('dl:toggle_cp:')) {
+        const cpId = parseInt(data.split(':')[2], 10);
+        await stageControlService.toggleCheckpointEnabled(ctx.from.id, cpId);
         return this;
       }
 
       if (data.startsWith('dl:del:')) {
-        const [, , rawId] = data.split(':');
-        await stageControlService.removeCheckpoint(ctx.from.id, parseInt(rawId, 10));
-        ctx.session.meta.notice = '🗑 Промежуточный дедлайн удалён.';
+        const cpId = parseInt(data.split(':')[2], 10);
+        await stageControlService.removeCheckpoint(ctx.from.id, cpId);
+        ctx.session.meta.notice = '🗑 Контрольная точка удалена.';
+        return this;
+      }
+
+      if (data === 'dl:download_violations') {
+        try {
+          await stageControlService.sendViolationsLogToAdmin(ctx.from.id);
+          ctx.session.meta.notice = '✅ Журнал срывов дедлайнов (`violations.md`) отправлен в чат!';
+        } catch (e: any) {
+          ctx.session.meta.notice = `⚠️ ${e.message || e}`;
+        }
         return this;
       }
 
@@ -232,10 +351,11 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
       }
 
       if (data.startsWith('dl_miss_adj:')) {
-        const [, rawUid, rawDelta] = data.split(':');
+        const [, rawUid, rawDelta, rawRole] = data.split(':');
         const targetUid = parseInt(rawUid, 10);
         const delta = parseInt(rawDelta, 10);
-        await userManagementService.adjustUserMissedDeadlines(ctx.from.id, targetUid, delta);
+        const role = rawRole === 'editor' ? 'editor' : 'student';
+        await userManagementService.adjustUserMissedDeadlines(ctx.from.id, targetUid, delta, role);
         return this;
       }
 
@@ -272,7 +392,7 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
       }
     }
 
-    if (ctx.session.meta?.dlMode === 'add_date' && ctx.message?.text) {
+    if ((mode === 'add_date' || mode === 'set_editor_end') && ctx.message?.text) {
       const input = ctx.message.text.trim();
       if (!/^\d{4}-\d{2}-\d{2}$/.test(input)) {
         ctx.session.meta.notice = '⚠️ Неверный формат! Введите дату строго как YYYY-MM-DD:';
@@ -281,12 +401,32 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
       try {
         const [year, month, day] = input.split('-').map(Number);
         const isoDate = new Date(Date.UTC(year, month - 1, day, 20, 0, 0, 0)).toISOString();
-        await stageControlService.addCheckpoint(ctx.from.id, isoDate);
+
+        if (mode === 'set_editor_end') {
+          await stageControlService.setDeadlines(ctx.from.id, { editorEnd: isoDate });
+          ctx.session.meta.notice = `✅ Финальный дедлайн редакторов установлен на *${input} 23:00 МСК*!`;
+        } else {
+          await stageControlService.addCheckpoint(ctx.from.id, isoDate);
+          ctx.session.meta.notice = `✅ Контрольная точка на *${input} 23:00 МСК* добавлена!`;
+        }
         ctx.session.meta.dlMode = 'overview';
-        ctx.session.meta.notice = `✅ Промежуточный дедлайн на *${input} 23:00 МСК* добавлен!`;
         return this;
       } catch (e: any) {
-        ctx.session.meta.notice = `❌ Ошибка добавления: ${e.message || e}`;
+        ctx.session.meta.notice = `❌ Ошибка сохранения: ${e.message || e}`;
+        return this;
+      }
+    }
+
+    if ((mode === 'set_rework_days' || mode === 'set_check_days') && ctx.message?.text) {
+      const days = parseInt(ctx.message.text.trim(), 10);
+      try {
+        const key = mode === 'set_rework_days' ? 'deadlines.rework_days' : 'deadlines.editor_check_days';
+        await stageControlService.setDeadlineDays(ctx.from.id, key, days);
+        ctx.session.meta.dlMode = 'overview';
+        ctx.session.meta.notice = `✅ Установлено: *${days} дн.*`;
+        return this;
+      } catch (e: any) {
+        ctx.session.meta.notice = `⚠️ ${e.message || e}`;
         return this;
       }
     }
@@ -294,3 +434,4 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
     return null;
   }
 }
+

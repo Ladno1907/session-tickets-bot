@@ -2,6 +2,7 @@ import { InlineKeyboard } from 'grammy';
 import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
+import { DeadlinesScheduleScreen } from '../../deadlines-schedule.screen.js';
 
 /**
  * Информационный экран Студента на этапе перепроверки распределения (`DISTRIBUTION`).
@@ -21,7 +22,7 @@ export class StudentDistributionScreen implements BaseScreen {
     return {
       displayType: 'main_menu',
       text,
-      reply_markup: new InlineKeyboard().text('💬 Обратная связь', 'open_feedback'),
+      reply_markup: new InlineKeyboard().text('📅 Все дедлайны', 'open_schedule').row().text('💬 Обратная связь', 'open_feedback'),
     };
   }
 
@@ -30,6 +31,12 @@ export class StudentDistributionScreen implements BaseScreen {
     if (!data) return null;
 
     await ctx.answerCallbackQuery();
+
+    if (data === 'open_schedule') {
+      ctx.session.meta.infoReturnScreenId = this.id;
+      ctx.session.meta.infoRole = 'student';
+      return new DeadlinesScheduleScreen();
+    }
 
     if (data === 'open_feedback') {
       ctx.session.meta.fbReturnScreenId = this.id;

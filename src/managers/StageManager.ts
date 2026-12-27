@@ -63,7 +63,7 @@ export class StageManager {
         currentStage = nextStage;
       }
 
-      if (currentStage === ProcessStage.TICKETING) {
+      if (currentStage === ProcessStage.TICKETING || currentStage === ProcessStage.FINISHED) {
         await checkpointService.processCheckpoints(bot);
       }
 

@@ -30,6 +30,8 @@ export interface User {
   editor: 0 | 1;
   chiefEditor: 0 | 1;
   missedDeadlines: number;
+  editorMissedDeadlines: number;
+  remindersEnabled: 0 | 1;
 }
 
 export interface Subject {
@@ -65,6 +67,9 @@ export interface Ticket {
   status?: TicketStatus;
   fileVersion?: number;
   fileExtension?: string;
+  reworkDeadlineAt?: string;
+  reworkRemindedAt?: string;
+  editorCheckDeadlineAt?: string;
 }
 
 export interface ProcessConfig {
@@ -73,6 +78,7 @@ export interface ProcessConfig {
   registrationEnd?: string;
   distributionEnd?: string;
   ticketingEnd?: string;
+  editorEnd?: string | null;
 }
 
 export interface UserMainMenuState {
@@ -86,4 +92,9 @@ export interface Checkpoint {
   deadlineAt: string;
   remindedAt?: string;
   processedAt?: string;
+  editorDeadlineAt?: string;
+  editorRemindedAt?: string;
+  editorProcessedAt?: string;
+  isEnabled: 0 | 1;
 }
+

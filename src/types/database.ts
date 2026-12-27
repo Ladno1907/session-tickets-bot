@@ -17,6 +17,7 @@ export interface DatabaseSchema {
   checkpoints: CheckpointsTable;
   system_settings: SystemSettingsTable;
   compiled_tickets: CompiledTicketsTable;
+  deadline_violations: DeadlineViolationsTable;
 }
 
 export interface SessionsTable {
@@ -33,6 +34,8 @@ export interface UsersTable {
   editor: 0 | 1;
   chiefEditor: 0 | 1;
   missedDeadlines: Generated<number>;
+  editorMissedDeadlines: Generated<number>;
+  remindersEnabled: Generated<0 | 1>;
 }
 
 export interface SubjectsTable {
@@ -68,6 +71,9 @@ export interface TicketsTable {
   status?: TicketStatus | null;
   fileVersion?: number | null;
   fileExtension?: string | null;
+  reworkDeadlineAt?: string | null;
+  reworkRemindedAt?: string | null;
+  editorCheckDeadlineAt?: string | null;
 }
 
 export interface ProcessConfigTable {
@@ -76,6 +82,7 @@ export interface ProcessConfigTable {
   registrationEnd?: string;
   distributionEnd?: string;
   ticketingEnd?: string;
+  editorEnd?: string | null;
 }
 
 export interface UserMainMenuStateTable {
@@ -89,6 +96,18 @@ export interface CheckpointsTable {
   deadlineAt: string;
   remindedAt?: string | null;
   processedAt?: string | null;
+  editorDeadlineAt?: string | null;
+  editorRemindedAt?: string | null;
+  editorProcessedAt?: string | null;
+  isEnabled: Generated<0 | 1>;
+}
+
+export interface DeadlineViolationsTable {
+  userId: number;
+  violationKey: string;
+  role: 'student' | 'editor';
+  reason: string;
+  createdAt: string;
 }
 
 export interface SystemSettingsTable {

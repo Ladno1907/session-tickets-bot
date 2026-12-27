@@ -3,9 +3,11 @@ import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { getDeadlinesText } from '../utils.js';
 import { stageControlService } from '../../../services/StageControlService.js';
+import { DeadlinesScheduleScreen } from '../../deadlines-schedule.screen.js';
 import { AdminDistStatsScreen } from './admin-dist-stats.screen.js';
 import { AdminDistSubjectsScreen } from './admin-dist-subjects.screen.js';
 import { AdminTicketingScreen } from '../ticketing/admin-ticketing.screen.js';
+import { AdminTickDeadlinesScreen } from '../ticketing/admin-tick-deadlines.screen.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
 
 /**
@@ -31,7 +33,9 @@ export class AdminDistributionScreen implements BaseScreen {
     const keyboard = new InlineKeyboard()
       .text('📊 Подробная статистика', 'dist_menu:stats').row()
       .text('📝 Синхронизация с таблицами', 'dist_menu:subjects').row()
+      .text('⏱ Промежуточные дедлайны', 'open_deadlines').row()
       .text('🚀 Запустить этап Сдачи (Ticketing)', 'dist_menu:start_ticketing').row()
+      .text('📅 Все дедлайны', 'open_schedule').row()
       .text('💬 Обратная связь', 'open_feedback');
 
     return {
@@ -65,6 +69,17 @@ export class AdminDistributionScreen implements BaseScreen {
         ctx.session.meta.notice = `❌ Ошибка перехода: ${e.message || e}`;
         return this;
       }
+    }
+
+    if (data === 'open_deadlines') {
+      ctx.session.meta.dlReturnScreenId = this.id;
+      return new AdminTickDeadlinesScreen();
+    }
+
+    if (data === 'open_schedule') {
+      ctx.session.meta.infoReturnScreenId = this.id;
+      ctx.session.meta.infoRole = 'admin';
+      return new DeadlinesScheduleScreen();
     }
 
     if (data === 'open_feedback') {

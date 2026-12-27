@@ -19,9 +19,15 @@ export interface SessionMeta {
   filesSubjectId?: number;
 
   // Дедлайны и отчисления
-  dlMode?: 'overview' | 'add_date' | 'misses' | 'confirm_expel';
+  dlMode?: 'overview' | 'add_date' | 'set_editor_end' | 'set_rework_days' | 'set_check_days' | 'misses' | 'confirm_expel';
+  dlReturnScreenId?: string;
   expelTargetUid?: number;
   expelTargetName?: string;
+
+  // График дедлайнов и правила
+  infoMode?: 'schedule' | 'rules';
+  infoReturnScreenId?: string;
+  infoRole?: 'student' | 'editor' | 'admin';
 
   // Управление билетами (Админ)
   admTkMode?: 'subjects' | 'list' | 'card' | 'pick_student' | 'pick_editor';

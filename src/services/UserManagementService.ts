@@ -252,37 +252,60 @@ export class UserManagementService {
     });
   }
 
+  /**
+   * Корректирует счётчик срывов дедлайнов студента (`missedDeadlines`) или редактора (`editorMissedDeadlines`).
+   */
   async adjustUserMissedDeadlines(
     chiefEditorTelegramId: number,
     targetTelegramId: number,
-    delta: number
+    delta: number,
+    role: 'student' | 'editor' = 'student'
   ): Promise<number> {
     stageControlService.assertAdmin(chiefEditorTelegramId);
 
     const user = await this.userRepo.findById(targetTelegramId);
     if (!user) throw new Error('Пользователь не найден.');
 
+    if (role === 'editor') {
+      const nextEd = Math.max(0, (user.editorMissedDeadlines ?? 0) + delta);
+      await this.userRepo.update(targetTelegramId, { editorMissedDeadlines: nextEd });
+      return nextEd;
+    }
+
     const nextValue = Math.max(0, (user.missedDeadlines ?? 0) + delta);
     await this.userRepo.update(targetTelegramId, { missedDeadlines: nextValue });
     return nextValue;
   }
 
+  /**
+   * Возвращает список студентов и редакторов с их счётчиками срывов дедлайнов.
+   */
   async getStudentsMissesList(chiefEditorTelegramId: number): Promise<Array<{
     telegramId: number;
     userName: string;
+    isStudent: boolean;
+    isEditor: boolean;
     missedDeadlines: number;
+    editorMissedDeadlines: number;
   }>> {
     stageControlService.assertAdmin(chiefEditorTelegramId);
 
     const users = await this.userRepo.findAll();
     return users
-      .filter((u) => u.student === 1)
+      .filter((u) => u.student === 1 || u.editor === 1)
       .map((u) => ({
         telegramId: u.telegramId,
         userName: u.userName,
+        isStudent: u.student === 1,
+        isEditor: u.editor === 1,
         missedDeadlines: u.missedDeadlines ?? 0,
+        editorMissedDeadlines: u.editorMissedDeadlines ?? 0,
       }))
-      .sort((a, b) => b.missedDeadlines - a.missedDeadlines || a.userName.localeCompare(b.userName));
+      .sort(
+        (a, b) =>
+          b.missedDeadlines + b.editorMissedDeadlines - (a.missedDeadlines + a.editorMissedDeadlines) ||
+          a.userName.localeCompare(b.userName)
+      );
   }
 
   async expelStudent(

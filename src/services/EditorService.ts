@@ -10,6 +10,7 @@ import { editorRepository } from '../database/repositories/EditorRepo.js';
 import { ticketRepository } from '../database/repositories/TicketRepo.js';
 import { ticketViewRepository } from '../database/repositories/TicketViewRepo.js';
 import { ticketSheetRepository } from '../database/sheetRepositories/TicketSheetRepository.js';
+import { systemSettingsRepository } from '../database/repositories/SystemSettingsRepo.js';
 import { ticketFileStorage } from '../storage/TicketFileStorage.js';
 import { escapeMarkdown } from '../utils/format.js';
 
@@ -99,6 +100,9 @@ export class EditorService {
     await this.ticketRepo.update(ticketId, {
       status: TicketStatus.APPROVED,
       updatedAt: new Date().toISOString(),
+      reworkDeadlineAt: null,
+      reworkRemindedAt: null,
+      editorCheckDeadlineAt: null,
     });
 
     await ticketSheetRepository
@@ -136,10 +140,36 @@ export class EditorService {
       throw new Error('Билет не находится на проверке.');
     }
 
+    const [reworkEnabled, rawReworkDays] = await Promise.all([
+      systemSettingsRepository.getBoolean('deadlines.rework_enabled', true),
+      systemSettingsRepository.get('deadlines.rework_days'),
+    ]);
+    const reworkDays = Math.max(1, Number(rawReworkDays) || 4);
+
+    let reworkDeadlineIso: string | null = null;
+    let deadlineLine = '';
+    if (reworkEnabled) {
+      const target = new Date(Date.now() + reworkDays * 24 * 60 * 60 * 1000);
+      target.setUTCHours(20, 0, 0, 0); // 23:00 МСК
+      reworkDeadlineIso = target.toISOString();
+
+      const dateStr = target.toLocaleString('ru-RU', {
+        timeZone: 'Europe/Moscow',
+        day: '2-digit',
+        month: '2-digit',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+      deadlineLine = `\n⏰ *Срок доработки:* до *${dateStr} МСК* (${reworkDays} дн.)`;
+    }
+
     await this.ticketRepo.update(ticketId, {
       status: TicketStatus.ON_REWORK,
       updatedAt: new Date().toISOString(),
       editorComment: comment,
+      reworkDeadlineAt: reworkDeadlineIso,
+      reworkRemindedAt: null,
+      editorCheckDeadlineAt: null,
     });
 
     await ticketSheetRepository
@@ -149,7 +179,8 @@ export class EditorService {
     if (ticketView.studentId) {
       const msgText =
         `🔄 Ваш билет *№${ticketView.ticketNumber}* по предмету *${escapeMarkdown(ticketView.subjectName)}* отправлен на доработку.\n\n` +
-        `💬 *Комментарий редактора:* ${escapeMarkdown(comment)}`;
+        `💬 *Комментарий редактора:* ${escapeMarkdown(comment)}` +
+        deadlineLine;
 
       const filePath = this.getTicketFilePathIfExists(ticketView);
 
