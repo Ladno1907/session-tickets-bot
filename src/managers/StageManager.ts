@@ -6,6 +6,7 @@ import { ProcessConfigRepository } from '../database/repositories/ProcessConfigR
 import { ProcessConfig, ProcessStage } from '../types/entities.js';
 import { distributionService } from '../services/DistributionService.js';
 import { checkpointService } from '../services/CheckpointService.js';
+import { backupService } from '../services/BackupService.js';
 
 /**
  * Менеджер жизненного цикла и этапов подготовки сессии (`PREPARATION -> REGISTRATION -> DISTRIBUTION -> TICKETING -> FINISHED`).
@@ -64,6 +65,12 @@ export class StageManager {
 
       if (currentStage === ProcessStage.TICKETING) {
         await checkpointService.processCheckpoints(bot);
+      }
+
+      if (currentStage !== ProcessStage.PREPARATION) {
+        await backupService.processScheduledBackup().catch((err) => {
+          console.error('StageManager: Ошибка планового автобэкапа:', err);
+        });
       }
     } finally {
       this.isTransitioning = false;

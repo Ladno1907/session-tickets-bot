@@ -29,8 +29,11 @@ export class AdminTicketingScreen implements BaseScreen {
     const stage = await stageManager.getCurrentStageFast();
     const isFinished = stage === ProcessStage.FINISHED;
 
-    const deadlinesPart = await getDeadlinesText(ctx.from.id);
-    const progressStats = await chiefEditorService.getTicketingProgressStats(ctx.from.id);
+    const [deadlinesPart, progressStats, backupSettings] = await Promise.all([
+      getDeadlinesText(ctx.from.id),
+      chiefEditorService.getTicketingProgressStats(ctx.from.id),
+      backupService.getBackupSettings(),
+    ]);
 
     let text = `🎫 *Панель Администратора: Подготовка и проверка билетов*\n\n`;
 
@@ -50,11 +53,16 @@ export class AdminTicketingScreen implements BaseScreen {
       text += `\n${notice}`;
     }
 
+    const backupToggleLabel = backupSettings.enabled ? '🤖 Автобэкап: ВКЛ' : '⏸ Автобэкап: ВЫКЛ';
+    const backupIntervalLabel = `⏱ Интервал: ${backupSettings.intervalHours} ч.`;
+
     const keyboard = new InlineKeyboard()
       .text('🔄 Обновить статистику', 'tick_adm:refresh').row()
       .text('📚 Сборка конспекта и шпор', 'tick_adm:compilation').row()
       .text('📥 Скачать файлы билетов', 'tick_adm:files').row()
       .text('💾 Скачать бэкап (БД + data)', 'admin_dl_backup').row()
+      .text(backupToggleLabel, 'admin_toggle_autobackup')
+      .text(backupIntervalLabel, 'admin_cycle_autobackup').row()
       .text('📢 Массовая рассылка (Спам)', 'tick_adm:broadcast').row()
       .text('📝 Синхронизация с таблицами', 'tick_adm:sheets').row()
       .text('🎫 Управление билетами', 'tick_adm:tickets').row()
@@ -92,10 +100,32 @@ export class AdminTicketingScreen implements BaseScreen {
 
     if (data === 'admin_dl_backup') {
       try {
-        await backupService.sendFullBackupToAdmin(ctx.from!.id);
-        ctx.session.meta.notice = '✅ Полный бэкап (`storage.db` + `data/`) отправлен в чат!';
+        const res = await backupService.sendFullBackupToAdmin(ctx.from!.id);
+        ctx.session.meta.notice = `✅ Полный бэкап отправлен в чат (томов: *${res.volumesCount}*, каждый ≤ 45 МБ)!`;
       } catch (e: any) {
         ctx.session.meta.notice = `❌ Ошибка создания бэкапа: ${e.message || e}`;
+      }
+      return this;
+    }
+
+    if (data === 'admin_toggle_autobackup') {
+      try {
+        const next = await backupService.toggleAutoBackup(ctx.from!.id);
+        ctx.session.meta.notice = next.enabled
+          ? `✅ Автобэкапы включены (раз в *${next.intervalHours} ч.*).`
+          : '⏸ Автобэкапы приостановлены.';
+      } catch (e: any) {
+        ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
+      }
+      return this;
+    }
+
+    if (data === 'admin_cycle_autobackup') {
+      try {
+        const next = await backupService.cycleBackupInterval(ctx.from!.id);
+        ctx.session.meta.notice = `⏱ Интервал автобэкапов изменён на *${next.intervalHours} ч.*`;
+      } catch (e: any) {
+        ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
       }
       return this;
     }
