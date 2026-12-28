@@ -4,6 +4,11 @@ import { MyContext } from '../../../types/context.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { AdminDistributionScreen } from './admin-distribution.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
+import {
+  appendConfirmableButton,
+  handleConfirmationCallback,
+  clearPendingConfirmation,
+} from '../../confirmation.js';
 
 /**
  * Экран ручной синхронизации и перераспределения ведомостей между SQLite и Google Sheets.
@@ -45,11 +50,11 @@ export class AdminDistSubjectsScreen implements BaseScreen {
     }
 
     if (currentSub) {
-      keyboard.text('📤 Выгрузить локальную БД в таблицу (Сброс)', 'sheet_sync:export_local').row()
-              .text('📥 Загрузить «Как есть» (Без пересчета)', 'sheet_sync:import_as_is').row()
-              .text('🔄 Загрузить вопросы + Пересчитать Студентов', 'sheet_sync:shake_students').row()
-              .text('👑 Загрузить вопросы + Пересчитать Редакторов', 'sheet_sync:shake_editors').row()
-              .text('⚡ Загрузить вопросы + Пересчитать ВСЕХ', 'sheet_sync:shake_all').row();
+      appendConfirmableButton(keyboard, ctx, 'sheet_sync:export_local', '📤 Выгрузить локальную БД в таблицу (Сброс)', '⚠️ Подтвердить перезапись');
+      appendConfirmableButton(keyboard, ctx, 'sheet_sync:import_as_is', '📥 Загрузить «Как есть» (Без пересчета)', '⚠️ Подтвердить импорт');
+      appendConfirmableButton(keyboard, ctx, 'sheet_sync:shake_students', '🔄 Загрузить вопросы + Пересчитать Студентов', '⚠️ Пересчитать студентов?');
+      appendConfirmableButton(keyboard, ctx, 'sheet_sync:shake_editors', '👑 Загрузить вопросы + Пересчитать Редакторов', '⚠️ Пересчитать редакторов?');
+      appendConfirmableButton(keyboard, ctx, 'sheet_sync:shake_all', '⚡ Загрузить вопросы + Пересчитать ВСЕХ', '⚠️ Пересчитать всех?');
     }
 
     keyboard.text('⬅️ Назад в меню', 'sheet_sync:back');
@@ -62,10 +67,16 @@ export class AdminDistSubjectsScreen implements BaseScreen {
   }
 
   async handle(ctx: MyContext): Promise<BaseScreen | null> {
-    const data = ctx.callbackQuery?.data;
+    const confirmRes = await handleConfirmationCallback(ctx);
+    if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+    const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery?.data;
     if (!data) return null;
 
-    await ctx.answerCallbackQuery();
+    if (confirmRes.state === 'none') {
+      await ctx.answerCallbackQuery();
+      clearPendingConfirmation(ctx);
+    }
 
     if (data === 'sheet_sync:back') {
       delete ctx.session.meta.targetSubjectId;

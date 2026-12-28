@@ -9,6 +9,7 @@ import { AdminDistSubjectsScreen } from './admin-dist-subjects.screen.js';
 import { AdminTicketingScreen } from '../ticketing/admin-ticketing.screen.js';
 import { AdminTickDeadlinesScreen } from '../ticketing/admin-tick-deadlines.screen.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
+import { appendConfirmableButton, handleConfirmationCallback, clearPendingConfirmation } from '../../confirmation.js';
 
 /**
  * Главный экран Администратора на этапе проверки распределения (`DISTRIBUTION`).
@@ -33,8 +34,17 @@ export class AdminDistributionScreen implements BaseScreen {
     const keyboard = new InlineKeyboard()
       .text('📊 Подробная статистика', 'dist_menu:stats').row()
       .text('📝 Синхронизация с таблицами', 'dist_menu:subjects').row()
-      .text('⏱ Промежуточные дедлайны', 'open_deadlines').row()
-      .text('🚀 Запустить этап Сдачи (Ticketing)', 'dist_menu:start_ticketing').row()
+      .text('⏱ Промежуточные дедлайны', 'open_deadlines').row();
+
+      appendConfirmableButton(
+      keyboard,
+      ctx,
+      'dist_menu:start_ticketing',
+      '🚀 Запустить этап Сдачи (Ticketing)',
+      '⚠️ Да, запустить сдачу'
+    );
+
+    keyboard
       .text('📅 Все дедлайны', 'open_schedule').row()
       .text('💬 Обратная связь', 'open_feedback');
 
@@ -46,10 +56,16 @@ export class AdminDistributionScreen implements BaseScreen {
   }
 
   async handle(ctx: MyContext): Promise<BaseScreen | null> {
-    const data = ctx.callbackQuery?.data;
+    const confirmRes = await handleConfirmationCallback(ctx);
+    if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+    const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery?.data;
     if (!data) return null;
 
-    await ctx.answerCallbackQuery();
+    if (confirmRes.state === 'none') {
+      await ctx.answerCallbackQuery();
+      clearPendingConfirmation(ctx);
+    }
 
     if (data === 'dist_menu:stats') {
       return new AdminDistStatsScreen();

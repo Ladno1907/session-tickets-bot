@@ -5,9 +5,14 @@ import { MyContext } from '../../../types/context.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { compilationService } from '../../../services/CompilationService.js';
 import { compilationStorage } from '../../../storage/CompilationStorage.js';
-import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
+import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage, appendItemNavigationButtons } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
+import {
+  appendConfirmableButton,
+  handleConfirmationCallback,
+  clearPendingConfirmation,
+} from '../../confirmation.js';
 
 type CompMode = 'subjects' | 'dashboard' | 'list' | 'ticket_card' | 'import_zip' | 'import_questions' | 'confirm_broadcast';
 
@@ -198,8 +203,24 @@ export class AdminTickCompilationScreen implements BaseScreen {
       }
 
       if (item.hasSourceFile) {
-        kb.text('🔄 Переконвертировать из исходника', `comp_tk_reconvert:${item.ticketNumber}`).row();
+        appendConfirmableButton(
+          kb,
+          ctx,
+          `comp_tk_reconvert:${item.ticketNumber}`,
+          '🔄 Переконвертировать из исходника',
+          '⚠️ Перезаписать черновик?'
+        );
       }
+
+      const curIdx = overview.tickets.findIndex((t) => t.ticketNumber === item.ticketNumber);
+      appendItemNavigationButtons(
+        kb,
+        overview.tickets,
+        curIdx,
+        'comp_open_tk',
+        (t) => t.ticketNumber,
+        (t) => `№${t.ticketNumber}`
+      );
 
       kb.text('⬅️ К списку билетов', 'comp:to_list');
 
@@ -267,15 +288,15 @@ export class AdminTickCompilationScreen implements BaseScreen {
 
     if (notice) text += `\n\n${notice}`;
 
-    const kb = new InlineKeyboard()
-      .text('⚙️ Конвертировать принятые в .md', 'comp:batch_convert').row()
-      .text('🗂 Список билетов (точечная правка)', 'comp:to_list').row()
+    const kb = new InlineKeyboard();
+    appendConfirmableButton(kb, ctx, 'comp:batch_convert', '⚙️ Конвертировать принятые в .md', '⚠️ Запустить конвертацию?');
+    kb.text('🗂 Список билетов (точечная правка)', 'comp:to_list').row()
       .text('📤 Скачать ZIP черновиков (.md)', 'comp:export_zip')
       .text('📥 Загрузить ZIP (.md)', 'comp:to_import_zip').row()
       .text('📄 Вопросы (.md)', 'comp:export_questions')
-      .text('📝 Обновить вопросы (.md)', 'comp:to_update_questions_md').row()
-      .text('🟢 Одобрить все черновики', 'comp:approve_all').row()
-      .text('🚀 Собрать Конспект и Шпоры', 'comp:build_all').row();
+      .text('📝 Обновить вопросы (.md)', 'comp:to_update_questions_md').row();
+    appendConfirmableButton(kb, ctx, 'comp:approve_all', '🟢 Одобрить все черновики', '⚠️ Одобрить все?');
+    kb.text('🚀 Собрать Конспект и Шпоры', 'comp:build_all').row();
 
     if (hasReadyOutputs) {
       kb.text('📥 Скачать готовые PDF', 'comp:download_outputs').row()
@@ -298,8 +319,16 @@ export class AdminTickCompilationScreen implements BaseScreen {
     const subjectId = ctx.session.meta?.compSubjectId as number | undefined;
 
     if (ctx.callbackQuery?.data) {
-      const data = ctx.callbackQuery.data;
-      await ctx.answerCallbackQuery();
+      const confirmRes = await handleConfirmationCallback(ctx);
+      if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+      const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery.data;
+      if (!data) return null;
+
+      if (confirmRes.state === 'none') {
+        await ctx.answerCallbackQuery();
+        clearPendingConfirmation(ctx);
+      }
 
       if (data === 'noop') return null;
 

@@ -10,6 +10,7 @@ import { AdminRegistrationScreen } from '../registration/admin-registration.scre
 import { AdminTickDeadlinesScreen } from '../ticketing/admin-tick-deadlines.screen.js';
 import { stageControlService } from '../../../services/StageControlService.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
+import { appendConfirmableButton, handleConfirmationCallback, clearPendingConfirmation } from '../../confirmation.js';
 
 /**
  * Главный экран Администратора на подготовительном этапе (`PREPARATION`).
@@ -41,8 +42,11 @@ export class AdminPreparationScreen implements BaseScreen {
       .text('📅 Дедлайн подготовки', 'set_tick_end').row()
       .text('⏱ Промежуточные дедлайны', 'open_deadlines').row()
       .text('📚 Загрузить предметы', 'load_subjects').row()
-      .text('🗑 Удалить предмет', 'go_to_delete_subject').row()
-      .text('🚀 Запустить регистрацию', 'confirm_deadlines').row()
+      .text('🗑 Удалить предмет', 'go_to_delete_subject').row();
+
+    appendConfirmableButton(keyboard, ctx, 'start_reg', '🚀 Запустить регистрацию', '⚠️ Да, запустить');
+
+    keyboard
       .text('📅 Все дедлайны', 'open_schedule').row()
       .text('💬 Обратная связь', 'open_feedback');
 
@@ -54,10 +58,16 @@ export class AdminPreparationScreen implements BaseScreen {
   }
 
   async handle(ctx: MyContext): Promise<BaseScreen | null> {
-    const data = ctx.callbackQuery?.data;
+    const confirmRes = await handleConfirmationCallback(ctx);
+    if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+    const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery?.data;
     if (!data) return null;
 
-    await ctx.answerCallbackQuery();
+    if (confirmRes.state === 'none') {
+      await ctx.answerCallbackQuery();
+      clearPendingConfirmation(ctx);
+    }
 
     if (data === 'set_reg_end') {
       ctx.session.meta.targetField = 'registrationEnd';
@@ -74,7 +84,7 @@ export class AdminPreparationScreen implements BaseScreen {
     if (data === 'load_subjects') return new AdminPrepLoadSubjectsScreen();
     if (data === 'go_to_delete_subject') return new AdminPrepDeleteSubjectScreen();
 
-    if (data === 'confirm_deadlines') {
+    if (data === 'start_reg') {
       try {
       await stageControlService.startRegistrationStage(ctx.from!.id);
         ctx.session.meta = {};

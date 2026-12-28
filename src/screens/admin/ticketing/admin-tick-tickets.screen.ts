@@ -6,11 +6,19 @@ import { TicketStatus } from '../../../types/entities.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { userManagementService } from '../../../services/UserManagementService.js';
 import { ticketFileStorage } from '../../../storage/TicketFileStorage.js';
-import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
+import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage, appendItemNavigationButtons } from '../../pagination.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
 
-type TicketsAdminMode = 'subjects' | 'list' | 'card' | 'pick_student' | 'pick_editor';
+type TicketsAdminMode =
+  | 'subjects'
+  | 'list'
+  | 'card'
+  | 'pick_student'
+  | 'pick_editor'
+  | 'replace_file'
+  | 'edit_question'
+  | 'set_status_comment';
 
 /**
  * Экран ручного управления билетами и назначениями для Администратора:
@@ -149,7 +157,59 @@ export class AdminTickTicketsScreen implements BaseScreen {
     }
 
     // -----------------------------------------------------------------------
-    // РЕЖИМ 4: КАРТОЧКА КОНКРЕТНОГО БИЛЕТА
+    // РЕЖИМ 4: ЗАМЕНА ФАЙЛА, РЕДАКТИРОВАНИЕ ВОПРОСА ИЛИ СТАТУС С КОММЕНТАРИЕМ
+    // -----------------------------------------------------------------------
+    if (mode === 'replace_file' && ticketId) {
+      let text = `📤 *Замена файла решения администратором*\n\n` +
+                 `Отправьте новый *файл (документ)* в этот чат:`;
+      if (notice) text += `\n\n${notice}`;
+
+      return {
+        displayType: 'main_menu',
+        text,
+        reply_markup: new InlineKeyboard().text('❌ Отмена', 'adm_tk:back_to_card'),
+      };
+    }
+
+    if (mode === 'edit_question' && ticketId) {
+      const ticket = await chiefEditorService.getTicketDetailsForAdmin(ctx.from.id, ticketId);
+      let text = `✏️ *Редактирование вопроса билета №${ticket?.ticketNumber || ''}*\n\n` +
+                 `Текущий текст:\n_${escapeMarkdown(ticket?.question || '')}_\n\n` +
+                 `Отправьте новый текст вопроса одним сообщением (он обновится в БД, Google Таблице, черновике \`.md\` и \`questions.md\`):`;
+      if (notice) text += `\n\n${notice}`;
+
+      return {
+        displayType: 'main_menu',
+        text,
+        reply_markup: new InlineKeyboard().text('❌ Отмена', 'adm_tk:back_to_card'),
+      };
+    }
+
+    if (mode === 'set_status_comment' && ticketId) {
+      const targetStatus = ctx.session.meta?.admTkTargetStatus as TicketStatus | undefined;
+      const statusLabels: Record<string, string> = {
+        [TicketStatus.IN_PROGRESS]: '⚪ Не сдан (в работе)',
+        [TicketStatus.ON_CHECK]: '🟡 На проверке',
+        [TicketStatus.ON_REWORK]: '🔴 На доработке',
+        [TicketStatus.APPROVED]: '🟢 Принят',
+      };
+      const label = (targetStatus && statusLabels[targetStatus]) || 'Новый статус';
+
+      let text = `📊 *Смена статуса билета на: ${label}*\n\n` +
+                 `Отправьте текстовым сообщением *комментарий* (он сохранится в карточке билета и отправится студенту) или нажмите «Без комментария»:`;
+      if (notice) text += `\n\n${notice}`;
+
+      return {
+        displayType: 'main_menu',
+        text,
+        reply_markup: new InlineKeyboard()
+          .text('⏭ Без комментария', 'adm_tk:apply_status_no_comment').row()
+          .text('❌ Отмена', 'adm_tk:back_to_card'),
+      };
+    }
+
+    // -----------------------------------------------------------------------
+    // РЕЖИМ 5: КАРТОЧКА КОНКРЕТНОГО БИЛЕТА
     // -----------------------------------------------------------------------
     const ticket = await chiefEditorService.getTicketDetailsForAdmin(ctx.from.id, ticketId);
     if (!ticket) {
@@ -200,12 +260,29 @@ export class AdminTickTicketsScreen implements BaseScreen {
       }
     }
 
+    const subjectTickets = await chiefEditorService.getSubjectTicketsForAdmin(ctx.from.id, subjectId);
+    const curIdx = subjectTickets.findIndex((t) => t.ticketId === ticket.ticketId);
+
     const keyboard = new InlineKeyboard()
       .text('👤 Сменить студента', 'adm_tk:pick_student')
       .text('👑 Сменить редактора', 'adm_tk:pick_editor').row()
-      .text('🟢 Принять (APPROVED)', 'adm_tk:force_approve')
-      .text('⚪ Сбросить статус', 'adm_tk:force_reset').row()
-      .text('⬅️ К списку билетов', 'adm_tk:to_list');
+      .text('📤 Заменить файл', 'adm_tk:replace_file')
+      .text('✏️ Изменить вопрос', 'adm_tk:edit_question').row()
+      .text('🟢 Принят', `adm_tk_status:${TicketStatus.APPROVED}`)
+      .text('🟡 На проверку', `adm_tk_status:${TicketStatus.ON_CHECK}`).row()
+      .text('🔴 На доработку', `adm_tk_status:${TicketStatus.ON_REWORK}`)
+      .text('⚪ В работу', `adm_tk_status:${TicketStatus.IN_PROGRESS}`).row();
+
+    appendItemNavigationButtons(
+      keyboard,
+      subjectTickets,
+      curIdx,
+      'adm_tk_open',
+      (t) => t.ticketId,
+      (t) => `№${t.ticketNumber}`
+    );
+
+    keyboard.text('⬅️ К списку билетов', 'adm_tk:to_list');
 
     return {
       displayType: 'main_menu',
@@ -310,25 +387,94 @@ export class AdminTickTicketsScreen implements BaseScreen {
         return this;
       }
 
-      if (data === 'adm_tk:force_approve' && ticketId) {
-        try {
-          await chiefEditorService.forceSetTicketStatus(ctx.from.id, ticketId, TicketStatus.APPROVED);
-          ctx.session.meta.notice = '✅ Статус билета принудительно изменён на «🟢 Принят»!';
-        } catch (e: any) {
-          ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
-        }
+      if (data === 'adm_tk:replace_file' && ticketId) {
+        ctx.session.meta.admTkMode = 'replace_file';
         return this;
       }
 
-      if (data === 'adm_tk:force_reset' && ticketId) {
+      if (data === 'adm_tk:edit_question' && ticketId) {
+        ctx.session.meta.admTkMode = 'edit_question';
+        return this;
+      }
+
+      if (data.startsWith('adm_tk_status:') && ticketId) {
+        const nextStatus = data.split(':')[1] as TicketStatus;
+        ctx.session.meta.admTkTargetStatus = nextStatus;
+        ctx.session.meta.admTkMode = 'set_status_comment';
+        return this;
+      }
+
+      if (data === 'adm_tk:apply_status_no_comment' && ticketId) {
+        const targetStatus = ctx.session.meta?.admTkTargetStatus as TicketStatus | undefined;
+        if (targetStatus) {
+          try {
+            await chiefEditorService.forceSetTicketStatusWithComment(ctx.from.id, ticketId, targetStatus);
+            ctx.session.meta.notice = '✅ Статус билета успешно обновлён!';
+          } catch (e: any) {
+            ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
+          }
+        }
+        delete ctx.session.meta.admTkTargetStatus;
+        ctx.session.meta.admTkMode = 'card';
+        return this;
+      }
+    }
+
+    if (mode === 'replace_file' && ticketId) {
+      if (ctx.message?.document) {
         try {
-          await chiefEditorService.forceSetTicketStatus(ctx.from.id, ticketId, TicketStatus.IN_PROGRESS);
-          ctx.session.meta.notice = '✅ Статус билета сброшен на «⚪ Не сдан»!';
+          const doc = ctx.message.document;
+          const newVer = await chiefEditorService.replaceTicketFileByAdmin(
+            ctx.from.id,
+            ticketId,
+            doc.file_id,
+            doc.file_name
+          );
+          ctx.session.meta.admTkMode = 'card';
+          ctx.session.meta.notice = `✅ Файл билета заменён администратором (версия *v${newVer}*)!`;
+          return this;
+        } catch (e: any) {
+          ctx.session.meta.admTkMode = 'card';
+          ctx.session.meta.notice = `❌ Ошибка замены файла: ${e.message || e}`;
+          return this;
+        }
+      }
+      if (ctx.message) {
+        ctx.session.meta.notice = '⚠️ Пожалуйста, отправьте файл именно как *документ*.';
+        return this;
+      }
+    }
+
+    if (mode === 'edit_question' && ctx.message?.text && ticketId) {
+      try {
+        await chiefEditorService.updateTicketQuestionByAdmin(ctx.from.id, ticketId, ctx.message.text);
+        ctx.session.meta.admTkMode = 'card';
+        ctx.session.meta.notice = '✅ Вопрос обновлён в БД, Google Таблице и локальных .md файлах!';
+        return this;
+      } catch (e: any) {
+        ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
+        return this;
+      }
+    }
+
+    if (mode === 'set_status_comment' && ctx.message?.text && ticketId) {
+      const targetStatus = ctx.session.meta?.admTkTargetStatus as TicketStatus | undefined;
+      if (targetStatus) {
+        try {
+          await chiefEditorService.forceSetTicketStatusWithComment(
+            ctx.from.id,
+            ticketId,
+            targetStatus,
+            ctx.message.text
+          );
+          ctx.session.meta.notice = '✅ Статус и комментарий успешно сохранены!';
         } catch (e: any) {
           ctx.session.meta.notice = `❌ Ошибка: ${e.message || e}`;
         }
-        return this;
       }
+      delete ctx.session.meta.admTkTargetStatus;
+      ctx.session.meta.admTkMode = 'card';
+      return this;
     }
 
     // Поиск участника по ФИО текстом в режиме pick_student / pick_editor
@@ -372,6 +518,7 @@ export class AdminTickTicketsScreen implements BaseScreen {
     delete ctx.session.meta.admTkMode;
     delete ctx.session.meta.admTkSubjectId;
     delete ctx.session.meta.admTkTicketId;
+    delete ctx.session.meta.admTkTargetStatus;
     clearPaginationPage(ctx, 'adm_tk_list_page');
     clearPaginationPage(ctx, 'adm_tk_user_page');
   }

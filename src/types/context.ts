@@ -4,6 +4,7 @@ import { FileApiFlavor, FileFlavor } from '@grammyjs/files';
 export interface SessionMeta {
   notice?: string;
   pagination?: Record<string, number>;
+  pendingConfirmKey?: string;
 
   // Обратная связь
   fbReturnScreenId?: string;
@@ -30,9 +31,10 @@ export interface SessionMeta {
   infoRole?: 'student' | 'editor' | 'admin';
 
   // Управление билетами (Админ)
-  admTkMode?: 'subjects' | 'list' | 'card' | 'pick_student' | 'pick_editor';
+  admTkMode?: 'subjects' | 'list' | 'card' | 'pick_student' | 'pick_editor' | 'replace_file' | 'edit_question' | 'set_status_comment';
   admTkSubjectId?: number;
   admTkTicketId?: number;
+  admTkTargetStatus?: 'in_progress' | 'on_check' | 'on_rework' | 'approved';
 
   // Сборка конспекта и шпор
   compMode?: 'subjects' | 'dashboard' | 'list' | 'ticket_card' | 'import_zip' | 'import_questions' | 'confirm_broadcast';

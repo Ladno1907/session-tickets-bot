@@ -5,6 +5,7 @@ import { TicketStatus } from '../../../types/entities.js';
 import { editorService } from '../../../services/EditorService.js';
 import { EditorTicketingScreen } from './editor-ticketing.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
+import { appendItemNavigationButtons } from '../../pagination.js';
 
 /**
  * Карточка проверки конкретного билета Редактором.
@@ -82,14 +83,30 @@ export class EditorTicketReviewScreen implements BaseScreen {
       text += `\n⚠️ _Файл решения не найден на сервере._`;
     }
 
+    const allEdTickets = await editorService.getTicketsForEditor(ctx.from!.id);
+    const reviewable = allEdTickets.filter(
+      (t) => t.status === TicketStatus.ON_CHECK || t.status === TicketStatus.APPROVED
+    );
+    const curIdx = reviewable.findIndex((t) => t.ticketId === ticket.ticketId);
+
     const kb = new InlineKeyboard();
     if (ticket.status === TicketStatus.ON_CHECK) {
       kb.text('✅ Принять', `ed_act:approve:${ticketId}`)
         .text('🔄 На доработку', `ed_act:rework:${ticketId}`)
         .row();
     }
-    kb.text('📤 Заменить файл', `ed_act:replace:${ticketId}`).row()
-      .text('⬅️ К списку билетов', 'ed_act:back');
+    kb.text('📤 Заменить файл', `ed_act:replace:${ticketId}`).row();
+
+    appendItemNavigationButtons(
+      kb,
+      reviewable,
+      curIdx,
+      'ed_nav',
+      (t) => t.ticketId,
+      (t) => `№${t.ticketNumber}`
+    );
+
+    kb.text('⬅️ К списку билетов', 'ed_act:back');
 
     return {
       displayType: 'main_menu',
@@ -106,6 +123,14 @@ export class EditorTicketReviewScreen implements BaseScreen {
     if (ctx.callbackQuery?.data) {
       const data = ctx.callbackQuery.data;
       await ctx.answerCallbackQuery();
+
+      if (data === 'noop') return null;
+
+      if (data.startsWith('ed_nav:')) {
+        ctx.session.meta.reviewTicketId = parseInt(data.split(':')[1], 10);
+        delete ctx.session.meta.edActionMode;
+        return this;
+      }
 
       if (data === 'ed_act:back') {
         delete ctx.session.meta.reviewTicketId;

@@ -1,6 +1,8 @@
-import { mkdir, appendFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { join, basename } from 'node:path';
+import { mkdir, appendFile, readdir, stat, unlink } from 'node:fs/promises';
+import { createWriteStream, existsSync } from 'node:fs';
+import { join, basename, relative } from 'node:path';
+import { tmpdir } from 'node:os';
+import { ZipArchive } from 'archiver';
 import { bot } from '../bot.js';
 import { config } from '../config.js';
 import { messageManager } from '../managers/MessageManager.js';
@@ -45,6 +47,60 @@ export class BroadcastService {
 
   public getLogFilePath(): string {
     return this.logPath;
+  }
+
+  /**
+   * Отправляет администратору журнал массовых рассылок (`broadcasts.md`)
+   * и при наличии сохранённых вложений — ZIP-архив папки `data/broadcasts/files/` (если он ≤ 45 МБ).
+   */
+  public async sendBroadcastLogToAdmin(adminTelegramId: number): Promise<{ hasArchive: boolean }> {
+    this.assertAdmin(adminTelegramId);
+
+    if (!existsSync(this.logPath)) {
+      throw new Error('Журнал массовых рассылок пока пуст.');
+    }
+
+    const filesDir = join(this.rootDir, 'files');
+    const hasFiles = existsSync(filesDir) && (await readdir(filesDir)).length > 0;
+
+    if (!hasFiles) {
+      await messageManager.sendMediaToOne(bot, adminTelegramId, this.logPath, '📢 *Журнал массовых рассылок*');
+      return { hasArchive: false };
+    }
+
+    const zipPath = join(tmpdir(), `stb_broadcast_files_${Date.now()}.zip`);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const output = createWriteStream(zipPath);
+        const archive = new ZipArchive({ zlib: { level: 6 } });
+        output.on('close', () => resolve());
+        archive.on('error', (err: Error) => reject(err));
+        archive.pipe(output);
+        archive.glob('**/*', { cwd: filesDir }, { prefix: 'files' });
+        archive.finalize();
+      });
+
+      const zipStat = await stat(zipPath);
+      if (zipStat.size <= 45 * 1024 * 1024) {
+        await messageManager.sendMediaToOne(
+          bot,
+          adminTelegramId,
+          [this.logPath, zipPath],
+          '📢 *Журнал массовых рассылок и архив вложений*'
+        );
+        return { hasArchive: true };
+      }
+
+      await messageManager.sendMediaToOne(
+        bot,
+        adminTelegramId,
+        this.logPath,
+        '📢 *Журнал массовых рассылок*\n_(Папка вложений превышает 45 МБ — доступна в плановом бэкапе)_'
+      );
+      return { hasArchive: false };
+    } finally {
+      await unlink(zipPath).catch(() => {});
+    }
   }
 
   // =========================================================================

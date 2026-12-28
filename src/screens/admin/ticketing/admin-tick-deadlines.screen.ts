@@ -6,6 +6,10 @@ import { userManagementService } from '../../../services/UserManagementService.j
 import { screenFactory } from '../../screenFactory.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { paginateItems, appendPaginationButtons, setPaginationPage, clearPaginationPage } from '../../pagination.js';
+import {
+  handleConfirmationCallback,
+  clearPendingConfirmation,
+} from '../../confirmation.js';
 
 type DeadlinesMode =
   | 'overview'
@@ -209,10 +213,18 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
         const titlePrefix = p.isEnabled ? `Этап №${p.index}` : 'Отключён';
         text += `${stateIcon} *${titlePrefix}:* 🎓 ${stStr} | 👑 ${edStr}\n`;
 
-        keyboard
-          .text(`${p.isEnabled ? '🟢' : '⏸'} ${stStr.split(',')[0]}`, `dl:toggle_cp:${p.checkpointId}`)
-          .text(`🗑 Удалить`, `dl:del:${p.checkpointId}`)
-          .row();
+        const delKey = `dl:del:${p.checkpointId}`;
+        if (ctx.session.meta?.pendingConfirmKey === delKey) {
+          keyboard
+            .text('⚠️ Точно удалить?', `confirm_yes:${delKey}`)
+            .text('❌ Отмена', 'confirm_cancel')
+            .row();
+        } else {
+          keyboard
+            .text(`${p.isEnabled ? '🟢' : '⏸'} ${stStr.split(',')[0]}`, `dl:toggle_cp:${p.checkpointId}`)
+            .text('🗑 Удалить', `confirm_ask:${delKey}`)
+            .row();
+        }
       }
     }
 
@@ -262,8 +274,16 @@ export class AdminTickDeadlinesScreen implements BaseScreen {
     const mode = (ctx.session.meta?.dlMode as DeadlinesMode) || 'overview';
 
     if (ctx.callbackQuery?.data) {
-      const data = ctx.callbackQuery.data;
-      await ctx.answerCallbackQuery();
+      const confirmRes = await handleConfirmationCallback(ctx);
+      if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+      const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery?.data;
+      if (!data) return null;
+
+      if (confirmRes.state === 'none') {
+        await ctx.answerCallbackQuery();
+        clearPendingConfirmation(ctx);
+      }
 
       if (data === 'noop') return null;
 

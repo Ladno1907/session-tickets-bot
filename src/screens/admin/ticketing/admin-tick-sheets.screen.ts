@@ -4,6 +4,11 @@ import { MyContext } from '../../../types/context.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
+import {
+  appendConfirmableButton,
+  handleConfirmationCallback,
+  clearPendingConfirmation,
+} from '../../confirmation.js';
 
 /**
  * Экран синхронизации и перераспределения ведомостей с Google Sheets на этапе `TICKETING` / `FINISHED`.
@@ -45,11 +50,11 @@ export class AdminTickSheetsScreen implements BaseScreen {
     }
 
     if (currentSub) {
-      keyboard.text('📤 Выгрузить локальную БД в таблицу (Сброс)', 't_sheet:export_local').row()
-              .text('📥 Загрузить «Как есть» (Без пересчета)', 't_sheet:import_as_is').row()
-              .text('🔄 Загрузить вопросы + Пересчитать Студентов', 't_sheet:shake_students').row()
-              .text('👑 Загрузить вопросы + Пересчитать Редакторов', 't_sheet:shake_editors').row()
-              .text('⚡ Загрузить вопросы + Пересчитать ВСЕХ', 't_sheet:shake_all').row();
+      appendConfirmableButton(keyboard, ctx, 't_sheet:export_local', '📤 Выгрузить локальную БД в таблицу (Сброс)', '⚠️ Подтвердить перезапись');
+      appendConfirmableButton(keyboard, ctx, 't_sheet:import_as_is', '📥 Загрузить «Как есть» (Без пересчета)', '⚠️ Подтвердить импорт');
+      appendConfirmableButton(keyboard, ctx, 't_sheet:shake_students', '🔄 Загрузить вопросы + Пересчитать Студентов', '⚠️ Пересчитать студентов?');
+      appendConfirmableButton(keyboard, ctx, 't_sheet:shake_editors', '👑 Загрузить вопросы + Пересчитать Редакторов', '⚠️ Пересчитать редакторов?');
+      appendConfirmableButton(keyboard, ctx, 't_sheet:shake_all', '⚡ Загрузить вопросы + Пересчитать ВСЕХ', '⚠️ Пересчитать всех?');
     }
 
     keyboard.text('⬅️ Назад в панель', 't_sheet:back');
@@ -62,10 +67,16 @@ export class AdminTickSheetsScreen implements BaseScreen {
   }
 
   async handle(ctx: MyContext): Promise<BaseScreen | null> {
-    const data = ctx.callbackQuery?.data;
+    const confirmRes = await handleConfirmationCallback(ctx);
+    if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+    const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery?.data;
     if (!data) return null;
 
-    await ctx.answerCallbackQuery();
+    if (confirmRes.state === 'none') {
+      await ctx.answerCallbackQuery();
+      clearPendingConfirmation(ctx);
+    }
 
     if (data === 't_sheet:back') {
       delete ctx.session.meta.targetSubjectId;

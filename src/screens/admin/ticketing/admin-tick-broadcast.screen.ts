@@ -7,6 +7,11 @@ import { userManagementService } from '../../../services/UserManagementService.j
 import { broadcastService } from '../../../services/BroadcastService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { AdminTicketingScreen } from './admin-ticketing.screen.js';
+import {
+  appendConfirmableButton,
+  handleConfirmationCallback,
+  clearPendingConfirmation,
+} from '../../confirmation.js';
 
 type BroadcastMode =
   | 'all'
@@ -125,7 +130,13 @@ export class AdminTickBroadcastScreen implements BaseScreen {
       if (docs.length > 0) {
         text += docs.map((d, i) => `${i + 1}. \`${escapeMarkdown(d.fileName)}\``).join('\n') + `\n\n`;
         text += `Отправьте текстовое сообщение (до 1024 символов — подписью к вложениям, длиннее — отдельным сообщением следом) или нажмите «Отправить только файлы»:`;
-        keyboard.text('📤 Отправить только файлы (без текста)', 'bc_act:send_only_files').row();
+        appendConfirmableButton(
+          keyboard,
+          ctx,
+          'bc_act:send_only_files',
+          '📤 Отправить только файлы (без текста)',
+          `⚠️ Отправить (${recipients.length} чел.)?`
+        );
       } else {
         text += `\nОтправьте следующим текстовым сообщением текст объявления — бот разошлёт его выбранным участникам:`;
       }
@@ -150,8 +161,16 @@ export class AdminTickBroadcastScreen implements BaseScreen {
     if (!ctx.from) return null;
 
     if (ctx.callbackQuery?.data) {
-      const data = ctx.callbackQuery.data;
-      await ctx.answerCallbackQuery();
+      const confirmRes = await handleConfirmationCallback(ctx);
+      if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+      const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery.data;
+      if (!data) return null;
+
+      if (confirmRes.state === 'none') {
+        await ctx.answerCallbackQuery();
+        clearPendingConfirmation(ctx);
+      }
 
       if (data === 'bc_act:cancel') {
         this.cleanupSession(ctx);

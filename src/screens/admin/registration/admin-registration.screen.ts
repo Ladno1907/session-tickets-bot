@@ -10,6 +10,7 @@ import { AdminTickDeadlinesScreen } from '../ticketing/admin-tick-deadlines.scre
 import { AdminDistributionScreen } from '../distribution/admin-distribution.screen.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
+import { appendConfirmableButton, handleConfirmationCallback, clearPendingConfirmation } from '../../confirmation.js';
 
 /**
  * Главный экран Администратора на этапе регистрации (`REGISTRATION`).
@@ -43,8 +44,17 @@ export class AdminRegistrationScreen implements BaseScreen {
       .text('👑 Список редакторов', 'reg_view_all_editors')
       .text('🔑 Изменить редакторов', 'reg_sub_action:manage_editors').row()
       .text('📝 Изменить предметы', 'reg_sub_action:manage_subjects').row()
-      .text('⏱ Промежуточные дедлайны', 'open_deadlines').row()
-      .text('🛑 Закрыть регистрацию и начать распределение', 'stop_registration').row()
+      .text('⏱ Промежуточные дедлайны', 'open_deadlines').row();
+    
+    appendConfirmableButton(
+      keyboard,
+      ctx,
+      'stop_registration',
+      '🛑 Закрыть регистрацию и начать распределение',
+      '⚠️ Да, закрыть регистрацию'
+    );
+
+    keyboard
       .text('📅 Все дедлайны', 'open_schedule').row()
       .text('💬 Обратная связь', 'open_feedback');
 
@@ -56,10 +66,16 @@ export class AdminRegistrationScreen implements BaseScreen {
   }
 
   async handle(ctx: MyContext): Promise<BaseScreen | null> {
-    const data = ctx.callbackQuery?.data;
+    const confirmRes = await handleConfirmationCallback(ctx);
+    if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+    const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery?.data;
     if (!data) return null;
 
-    await ctx.answerCallbackQuery();
+    if (confirmRes.state === 'none') {
+      await ctx.answerCallbackQuery();
+      clearPendingConfirmation(ctx);
+    }
 
     if (data === 'refresh_stats') {
       return this;

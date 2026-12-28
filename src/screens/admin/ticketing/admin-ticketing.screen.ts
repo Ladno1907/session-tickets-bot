@@ -7,6 +7,7 @@ import { stageManager } from '../../../managers/StageManager.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
 import { backupService } from '../../../services/BackupService.js';
 import { stageControlService } from '../../../services/StageControlService.js';
+import { broadcastService } from '../../../services/BroadcastService.js';
 import { escapeMarkdown } from '../../../utils/format.js';
 import { DeadlinesScheduleScreen } from '../../deadlines-schedule.screen.js';
 import { AdminTickFilesScreen } from './admin-tick-files.screen.js';
@@ -17,6 +18,11 @@ import { AdminTickDeadlinesScreen } from './admin-tick-deadlines.screen.js';
 import { AdminTickTicketsScreen } from './admin-tick-tickets.screen.js';
 import { AdminTickCompilationScreen } from './admin-tick-compilation.screen.js';
 import { FeedbackScreen } from '../../feedback.screen.js';
+import {
+  appendConfirmableButton,
+  handleConfirmationCallback,
+  clearPendingConfirmation,
+} from '../../confirmation.js';
 
 /**
  * Главный экран Администратора на этапах активной подготовки (`TICKETING`) и завершения (`FINISHED`).
@@ -69,15 +75,22 @@ export class AdminTicketingScreen implements BaseScreen {
       .text('🎫 Управление билетами', 'tick_adm:tickets').row()
       .text('➕ Добавить участника', 'tick_adm:add_user').row()
       .text('⏱ Промежуточные дедлайны', 'tick_adm:deadlines').row()
-      .text('📥 Скачать журнал фидбека', 'admin_dl_feedback').row();
+      .text('📥 Скачать журнал фидбека', 'admin_dl_feedback')
+      .text('📥 Скачать журнал спама', 'admin_dl_broadcast_log').row();
 
     if (!isFinished) {
-      keyboard.text('🏁 Зафиксировать основной дедлайн', 'tick_adm:finish').row();
+      appendConfirmableButton(
+        keyboard,
+        ctx,
+        'tick_adm:finish',
+        '🏁 Зафиксировать основной дедлайн',
+        '⚠️ Да, зафиксировать дедлайн'
+      );
     }
 
     keyboard
-    .text('📅 Все дедлайны', 'open_schedule').row()
-    .text('💬 Обратная связь', 'open_feedback');
+      .text('📅 Все дедлайны', 'open_schedule').row()
+      .text('💬 Обратная связь', 'open_feedback');
 
     return {
       displayType: 'main_menu',
@@ -87,10 +100,16 @@ export class AdminTicketingScreen implements BaseScreen {
   }
 
   async handle(ctx: MyContext): Promise<BaseScreen | null> {
-    const data = ctx.callbackQuery?.data;
+    const confirmRes = await handleConfirmationCallback(ctx);
+    if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+    const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery?.data;
     if (!data) return null;
 
-    await ctx.answerCallbackQuery();
+    if (confirmRes.state === 'none') {
+      await ctx.answerCallbackQuery();
+      clearPendingConfirmation(ctx);
+    }
 
     if (data === 'tick_adm:refresh') return this;
     if (data === 'tick_adm:files') return new AdminTickFilesScreen();
@@ -149,6 +168,18 @@ export class AdminTicketingScreen implements BaseScreen {
       try {
         await backupService.sendFeedbackLogToAdmin(ctx.from!.id);
         ctx.session.meta.notice = '✅ Журнал обратной связи (`feedback.md`) отправлен в чат!';
+      } catch (e: any) {
+        ctx.session.meta.notice = `⚠️ ${e.message || e}`;
+      }
+      return this;
+    }
+
+    if (data === 'admin_dl_broadcast_log') {
+      try {
+        const res = await broadcastService.sendBroadcastLogToAdmin(ctx.from!.id);
+        ctx.session.meta.notice = res.hasArchive
+          ? '✅ Журнал рассылок (`broadcasts.md`) и архив вложений отправлены в чат!'
+          : '✅ Журнал рассылок (`broadcasts.md`) отправлен в чат!';
       } catch (e: any) {
         ctx.session.meta.notice = `⚠️ ${e.message || e}`;
       }

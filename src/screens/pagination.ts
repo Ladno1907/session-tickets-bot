@@ -95,3 +95,28 @@ export function clearPaginationPage(ctx: MyContext, pageKey: string): void {
   if (ctx.session.meta.pagination) delete ctx.session.meta.pagination[pageKey];
 }
 
+/**
+ * Добавляет в инлайн-клавиатуру зацикленный ряд стрелок переключения между соседними элементами
+ * (`⬅️ №prev | 📄 cur / total | №next ➡️`), если элементов больше одного.
+ */
+export function appendItemNavigationButtons<T>(
+  keyboard: InlineKeyboard,
+  items: T[],
+  currentIndex: number,
+  callbackPrefix: string,
+  getTargetId: (item: T) => string | number,
+  getShortLabel: (item: T) => string
+): void {
+  if (items.length <= 1 || currentIndex < 0) return;
+
+  const total = items.length;
+  const prevItem = items[(currentIndex - 1 + total) % total]!;
+  const nextItem = items[(currentIndex + 1) % total]!;
+
+  keyboard
+    .text(`⬅️ ${getShortLabel(prevItem)}`, `${callbackPrefix}:${getTargetId(prevItem)}`)
+    .text(`📄 ${currentIndex + 1} / ${total}`, 'noop')
+    .text(`${getShortLabel(nextItem)} ➡️`, `${callbackPrefix}:${getTargetId(nextItem)}`)
+    .row();
+}
+

@@ -1,11 +1,12 @@
 import { existsSync } from 'node:fs';
-import { unlink } from 'node:fs/promises';
+import { unlink, readFile, writeFile } from 'node:fs/promises';
 import { db } from '../database/client.js';
 import { bot } from '../bot.js';
 import { TicketStatus } from '../types/entities.js';
 import { ParsedSubjectRow } from '../types/sheets.js';
 import { messageManager } from '../managers/MessageManager.js';
 import { stageControlService } from './StageControlService.js';
+import { escapeMarkdown } from '../utils/format.js';
 
 import { userRepository } from '../database/repositories/UserRepo.js';
 import { editorRepository } from '../database/repositories/EditorRepo.js';
@@ -14,7 +15,9 @@ import { subjectRepository } from '../database/repositories/SubjectRepo.js';
 import { ticketSheetRepository } from '../database/sheetRepositories/TicketSheetRepository.js';
 import { registrationRepository } from '../database/repositories/RegistrationRepo.js';
 import { ticketViewRepository, type TicketWithSubjectView } from '../database/repositories/TicketViewRepo.js';
+import { compiledTicketRepository } from '../database/repositories/CompiledTicketRepo.js';
 import { ticketFileStorage } from '../storage/TicketFileStorage.js';
+import { compilationStorage } from '../storage/CompilationStorage.js';
 
 /**
  * Сервис Главного Редактора (Администратора сессии):
@@ -598,6 +601,186 @@ export class ChiefEditorService {
       .updateTicketCellColor(ticketView.subjectName, ticketView.ticketNumber, status)
       .catch((err) => console.error('Ошибка покраски ячейки в Sheets:', err));
   }
+
+  /**
+   * Заменяет файл решения билета от имени администратора (с инкрементом `fileVersion`
+   * и уведомлением назначенным студенту и редактору).
+   */
+  async replaceTicketFileByAdmin(
+    chiefEditorTelegramId: number,
+    ticketId: number,
+    fileId: string,
+    fileName?: string
+  ): Promise<number> {
+    stageControlService.assertAdmin(chiefEditorTelegramId);
+
+    const ext = ticketFileStorage.validateFileExtension(fileName);
+    const ticketView = await ticketViewRepository.findByTicketId(ticketId);
+    if (!ticketView) throw new Error('Билет не найден.');
+
+    const newFileVersion = (ticketView.fileVersion ?? 0) + 1;
+
+    await ticketFileStorage.saveTelegramDocument(
+      bot.api,
+      fileId,
+      ticketView.subjectName,
+      ticketView.ticketNumber,
+      newFileVersion
+    );
+
+    await this.ticketRepo.update(ticketId, {
+      updatedAt: new Date().toISOString(),
+      fileVersion: newFileVersion,
+      fileExtension: ext,
+    });
+
+    const noticeText =
+      `📎 *Администратор обновил файл решения* по билету *№${ticketView.ticketNumber}* ` +
+      `(${escapeMarkdown(ticketView.subjectName)}) — версия *v${newFileVersion}*.`;
+
+    if (ticketView.studentId) {
+      await bot.api.sendMessage(ticketView.studentId, noticeText, { parse_mode: 'Markdown' }).catch(() => {});
+    }
+    if (ticketView.editorId && ticketView.editorId !== ticketView.studentId) {
+      await bot.api.sendMessage(ticketView.editorId, noticeText, { parse_mode: 'Markdown' }).catch(() => {});
+    }
+
+    return newFileVersion;
+  }
+
+  /**
+   * Обновляет текст вопроса билета во всех хранилищах:
+   * SQLite (`tickets`, `compiled_tickets`), Google Таблице, черновике `ticket_N.md` и `drafts/questions.md`.
+   */
+  async updateTicketQuestionByAdmin(
+    chiefEditorTelegramId: number,
+    ticketId: number,
+    newQuestion: string
+  ): Promise<void> {
+    stageControlService.assertAdmin(chiefEditorTelegramId);
+
+    const cleanQuestion = newQuestion.replace(/\s+/g, ' ').trim();
+    if (!cleanQuestion) {
+      throw new Error('Текст вопроса не может быть пустым.');
+    }
+
+    const ticketView = await ticketViewRepository.findByTicketId(ticketId);
+    if (!ticketView) throw new Error('Билет не найден.');
+
+    const nowIso = new Date().toISOString();
+    await this.ticketRepo.update(ticketId, {
+      question: cleanQuestion,
+      updatedAt: nowIso,
+    });
+
+    // Обновляем в таблице compiled_tickets (если черновик уже создавался)
+    const compiledRow = await compiledTicketRepository.findBySubjectAndNumber(
+      ticketView.subjectId,
+      ticketView.ticketNumber
+    );
+    if (compiledRow) {
+      await compiledTicketRepository.upsert({
+        ...compiledRow,
+        question: cleanQuestion,
+        editedAt: nowIso,
+      });
+    }
+
+    // Обновляем заголовок и YAML frontmatter в локальных .md черновиках (если они существуют)
+    const escYaml = cleanQuestion.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    const draftPaths = [
+      compilationStorage.getDraftMarkdownPath(ticketView.subjectId, ticketView.ticketNumber),
+      compilationStorage.getShortMarkdownPath(ticketView.subjectId, ticketView.ticketNumber),
+    ];
+    for (const mdPath of draftPaths) {
+      if (!existsSync(mdPath)) continue;
+      const raw = await readFile(mdPath, 'utf-8');
+      const updatedMd = raw
+        .replace(/^question:\s*".*"$/m, `question: "${escYaml}"`)
+        .replace(
+          new RegExp(`^# Билет №${ticketView.ticketNumber}\\..*$`, 'm'),
+          `# Билет №${ticketView.ticketNumber}. ${cleanQuestion}`
+        );
+      await writeFile(mdPath, updatedMd, 'utf-8');
+    }
+
+    // Обновляем сводный файл drafts/questions.md (если он существует на диске)
+    const { questionsPath } = compilationStorage.getSubjectDirs(ticketView.subjectId);
+    if (existsSync(questionsPath)) {
+      const [allTickets, allUsers] = await Promise.all([
+        this.ticketRepo.findBySubjectIdSorted(ticketView.subjectId),
+        this.userRepo.findAll(),
+      ]);
+      const usersMap = new Map(allUsers.map((u) => [u.telegramId, u.userName]));
+      await compilationStorage.writeQuestionsMarkdown(
+        ticketView.subjectId,
+        ticketView.subjectName,
+        allTickets.map((t) => ({
+          ticketNumber: t.ticketNumber,
+          question: t.question,
+          studentName: t.studentId ? usersMap.get(t.studentId) : undefined,
+          editorName: t.editorId ? usersMap.get(t.editorId) : undefined,
+        }))
+      );
+    }
+
+    // Синхронизируем список вопросов в Google Таблице
+    const allTickets = await this.ticketRepo.findBySubjectIdSorted(ticketView.subjectId);
+    await this.ticketSheetRepo
+      .saveTicketsList(
+        ticketView.subjectName,
+        allTickets.map((t) => ({ ticketNumber: t.ticketNumber, question: t.question }))
+      )
+      .catch((err) => console.error('Ошибка синхронизации вопросов в Sheets:', err));
+  }
+
+  /**
+   * Принудительно переводит билет в любой из 4 статусов (`IN_PROGRESS`, `ON_CHECK`, `ON_REWORK`, `APPROVED`)
+   * с опциональным комментарием администратора и покраской ячейки в Google Sheets.
+   */
+  async forceSetTicketStatusWithComment(
+    chiefEditorTelegramId: number,
+    ticketId: number,
+    status: TicketStatus,
+    comment?: string
+  ): Promise<void> {
+    stageControlService.assertAdmin(chiefEditorTelegramId);
+
+    const ticketView = await ticketViewRepository.findByTicketId(ticketId);
+    if (!ticketView) throw new Error('Билет не найден.');
+
+    const cleanComment = comment?.trim() || undefined;
+
+    await this.ticketRepo.update(ticketId, {
+      status,
+      updatedAt: new Date().toISOString(),
+      ...(cleanComment !== undefined ? { editorComment: cleanComment } : {}),
+      ...(status === TicketStatus.APPROVED ? { reworkDeadlineAt: null, editorCheckDeadlineAt: null } : {}),
+    });
+
+    await this.ticketSheetRepo
+      .updateTicketCellColor(ticketView.subjectName, ticketView.ticketNumber, status)
+      .catch((err) => console.error('Ошибка покраски ячейки в Sheets:', err));
+
+    if (ticketView.studentId) {
+      const statusNames: Record<TicketStatus, string> = {
+        [TicketStatus.IN_PROGRESS]: '⚪ Не сдан (в работе)',
+        [TicketStatus.ON_CHECK]: '🟡 На проверке',
+        [TicketStatus.ON_REWORK]: '🔴 На доработке',
+        [TicketStatus.APPROVED]: '🟢 Принят',
+      };
+      const commentLine = cleanComment ? `\n💬 *Комментарий администратора:* ${escapeMarkdown(cleanComment)}` : '';
+      await bot.api
+        .sendMessage(
+          ticketView.studentId,
+          `ℹ️ *Администратор изменил статус билета №${ticketView.ticketNumber}* (${escapeMarkdown(ticketView.subjectName)}):\n` +
+          `Новый статус: *${statusNames[status]}*${commentLine}`,
+          { parse_mode: 'Markdown' }
+        )
+        .catch(() => {});
+    }
+  }
+
 
   private async syncSubjectAssignmentsToSheet(subjectId: number): Promise<void> {
     const subject = await this.subjectRepo.findById(subjectId);

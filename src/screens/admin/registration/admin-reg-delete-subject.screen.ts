@@ -3,6 +3,11 @@ import { BaseScreen, RenderResult } from '../../base.screen.js';
 import { MyContext } from '../../../types/context.js';
 import { AdminRegistrationScreen } from './admin-registration.screen.js';
 import { chiefEditorService } from '../../../services/ChiefEditorService.js';
+import {
+  appendConfirmableButton,
+  handleConfirmationCallback,
+  clearPendingConfirmation,
+} from '../../confirmation.js';
 
 /**
  * Экран удаления предмета из системы во время этапа регистрации.
@@ -35,7 +40,13 @@ export class AdminRegDeleteSubjectScreen implements BaseScreen {
 
     let text = '🗑 *Удаление предметов (Этап Регистрации)*\n\nВыберите предмет, который хотите ПОЛНОСТЬЮ стереть из системы:';
     for (const sub of stats) {
-      keyboard.text(`❌ Удалить: ${sub.name}`, `del_sub:${sub.subjectId}`).row();
+      appendConfirmableButton(
+        keyboard,
+        ctx,
+        `del_sub:${sub.subjectId}`,
+        `❌ Удалить: ${sub.name}`,
+        `⚠️ Удалить ${sub.name}?`
+      );
     }
     keyboard.text('⬅️ Отмена', 'back_to_reg');
 
@@ -51,10 +62,16 @@ export class AdminRegDeleteSubjectScreen implements BaseScreen {
   }
 
   async handle(ctx: MyContext): Promise<BaseScreen | null> {
-    const data = ctx.callbackQuery?.data;
+    const confirmRes = await handleConfirmationCallback(ctx);
+    if (confirmRes.state === 'pending' || confirmRes.state === 'cancelled') return this;
+
+    const data = confirmRes.state === 'confirmed' ? confirmRes.actionKey : ctx.callbackQuery?.data;
     if (!data) return null;
 
-    await ctx.answerCallbackQuery();
+    if (confirmRes.state === 'none') {
+      await ctx.answerCallbackQuery();
+      clearPendingConfirmation(ctx);
+    }
 
     if (data === 'back_to_reg') {
       return new AdminRegistrationScreen();
